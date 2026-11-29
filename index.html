@@ -661,7 +661,7 @@ body{display:flex;flex-direction:column;align-items:center;justify-content:cente
 /* 戦闘コマンドを縦に並べる設定（設定→戦闘コマンドの並び） */
 html.cmd-vertical #npc-action-btns{ flex-direction:column !important; flex-wrap:nowrap !important; align-items:stretch; }
 html.cmd-vertical #npc-action-btns > button{ width:100%; text-align:left; }
-html.cmd-vertical #npc-action-btns > .cmd-skip{ order:-1; }   /* 魔法・遠距離フェーズのスキップは一番上 */
+#npc-action-btns > .cmd-skip{ order:-1; }   /* 魔法・遠距離フェーズのスキップは一番上（縦並び・横並びとも。数字キーの1もスキップ） */
 </style>
 </head>
 <body>
@@ -673,7 +673,7 @@ html.cmd-vertical #npc-action-btns > .cmd-skip{ order:-1; }   /* 魔法・遠距
   <img id="title-img" src="" alt="" draggable="false" style="width:100%;display:block;object-fit:cover;max-height:200px;user-select:none">
  </div>
  <div style="font-family:'Press Start 2P',monospace;font-size:calc(var(--font-lg) + 12px);color:#f0ece0;text-align:center;letter-spacing:6px;margin:10px auto 4px;width:min(360px,90vw)">OOON</div>
- <div style="font-family:system-ui,sans-serif;font-size:calc(var(--font-sm) - 2px);color:#d8d0c0;text-align:center;margin-bottom:12px;letter-spacing:1px">ver.2026112701</div>
+ <div style="font-family:system-ui,sans-serif;font-size:calc(var(--font-sm) - 2px);color:#d8d0c0;text-align:center;margin-bottom:12px;letter-spacing:1px">ver.2026112901</div>
  <button class="title-btn" onclick="showCharGen()">▶ NEW ADVENTURE</button>
  <div id="save-slots-container" style="width:100%;max-width:320px;margin:8px 0"></div>
  <!-- 旧API互換用の非表示要素 -->
@@ -5380,6 +5380,8 @@ function goPropertyNode(townId){
  if(!isValidPropertyId(townId)) return;
  const def = isFiefId(townId) ? PROPERTY_DEFS.fief : PROPERTY_DEFS[townId];
  const owned = hasProperty(townId);
+ // すでにこの拠点の中にいる（荷物の出し入れ・宿泊・施設などから「戻る」で主画面に戻っただけ）なら、帰宅イベントと泥棒の抽選はしない。外から帰ってきたときだけ抽選する
+ const _alreadyInside = (currentNodeId === 'PROPERTY_'+townId.toUpperCase());
  currentNodeId = 'PROPERTY_'+townId.toUpperCase(); // セーブ/ロードで拠点画面から正しく再開できるようにする
  if(owned){ _portraitDeliver(townId); autoSave(); } // 拠点への到着時にも自動セーブする（届いた肖像画があれば飾る）
  const info = calcPropertyPrice(townId);
@@ -5585,7 +5587,7 @@ function goPropertyNode(townId){
 
   // 泥棒イベント（留守番なし・8%・保管GPがある場合のみ）
   let robberyMsg = '';
-  if(caretakers.length === 0 && storGP > 0 && Math.random() < 0.08){
+  if(!_alreadyInside && caretakers.length === 0 && storGP > 0 && Math.random() < 0.08){
    const stolen = stor.gold;
    stor.gold = 0;
    robberyMsg = `<div style="border:2px solid #c05040;border-radius:4px;padding:10px;background:#180808;margin:8px 0">`
@@ -5627,7 +5629,7 @@ function goPropertyNode(townId){
   // ── 拠点帰還イベント判定 ──
   const _trust = getTrust(townId);
   const _eventChance = _trust >= 75 ? 0.50 : _trust >= 50 ? 0.30 : _trust >= 25 ? 0.15 : 0.05;
-  if(Math.random() < _eventChance){
+  if(!_alreadyInside && Math.random() < _eventChance){
    const _evPool = [
     { weight:0.3, title:' 玄関に奇妙な紋章が刻まれていた', color:'var(--amber)',
       body:`扉の前に立つと、玄関の木材に何かが焼き付けられていた。よく見ると、目の空洞だけが残る兜の紋章だ。<br>
@@ -6822,7 +6824,7 @@ function propertyManageCaretakers(townId){
 
  story.innerHTML = ` <span style="color:#f0ece0">${propName(townId)}</span><br><br>`
   +`<b> 留守番の管理</b><br><br>`
-  +`<span style="color:#c0b098">現在の留守番：${caretakers.length>0?caretakers.map(n=>n.name).join('、'):'なし'}</span><br>`
+  +`<span style="color:#c0b098">現在の留守番：${caretakers.length>0?caretakers.map(n=>n.name).join('、'):'なし'}（${caretakers.length}人／上限${propCaretakerLimit(townId)}人）</span><br>`
   +`<span style="color:#c0b098">拠点の子ども：${children.length>0?children.map(c=>{
    const age=Math.floor((GAME_TIME.totalDays-c.bornDay)/365);
    return `${c.name}（${age}歳）`;
@@ -7518,7 +7520,7 @@ function propertySetCaretaker(townId){
  story.innerHTML = ` <span style="color:#f0ece0">${propName(townId)}</span><br><br>`
   +`<b> 留守番を置く</b><br><br>`
   +`<span style="color:#c0b098">選んだNPCはパーティから外れ、拠点に残る。生活費は1GP／日かかる。</span><br><br>`
-  +`<span style="color:#c0b098">現在の留守番：${prop.caretakers.length>0?prop.caretakers.map(n=>n.name).join('、'):'なし'}</span>`;
+  +`<span style="color:#c0b098">現在の留守番：${prop.caretakers.length>0?prop.caretakers.map(n=>n.name).join('、'):'なし'}（${prop.caretakers.length}人／上限${propCaretakerLimit(townId)}人）</span>`;
 
  renderChoices([
   ...available.filter(n=>!prop.caretakers.some(c=>c===n||c._npcId===n._npcId)).map((n,i)=>({
@@ -11449,7 +11451,7 @@ function _lair5GetTheme(themeId){
 // _lair5GetThemeの中身を汎用化したもの（全5つの巣窟ダンジョンで共有）
 function _lairScenarioAwareTheme(themeId){
  if(!themeId) return null;
- return LAIR5_SCENARIOS[themeId] || LAIR_THEMES[themeId] || (typeof HFORT_THEMES !== 'undefined' && HFORT_THEMES[themeId]) || (typeof NERGOL_B2_THEMES !== 'undefined' && NERGOL_B2_THEMES[themeId]) || (typeof NERGOL_B2B_THEMES !== 'undefined' && NERGOL_B2B_THEMES[themeId]) || (typeof NERGOL_B2C_THEMES !== 'undefined' && NERGOL_B2C_THEMES[themeId]) || null;
+ return LAIR5_SCENARIOS[themeId] || LAIR_THEMES[themeId] || (typeof HFORT_THEMES !== 'undefined' && HFORT_THEMES[themeId]) || (typeof NERGOL_B2_THEMES !== 'undefined' && NERGOL_B2_THEMES[themeId]) || (typeof NERGOL_B2B_THEMES !== 'undefined' && NERGOL_B2B_THEMES[themeId]) || (typeof NERGOL_B2C_THEMES !== 'undefined' && NERGOL_B2C_THEMES[themeId]) || (typeof NERGOL_B3_THEMES !== 'undefined' && NERGOL_B3_THEMES[themeId]) || (typeof NERGOL_B3B_THEMES !== 'undefined' && NERGOL_B3B_THEMES[themeId]) || (typeof NERGOL_B3C_THEMES !== 'undefined' && NERGOL_B3C_THEMES[themeId]) || null;
 }
 
 function initLair5Dungeon(){
@@ -12292,7 +12294,7 @@ function _lairRoomStatusTextGeneric(key, nodeId){
   const theme = _lairScenarioAwareTheme(lair.themeId);
   const area = def.roomAreas[nodeId];
   // エリアごとの出現率（定義のあるダンジョンのみ）：外れた部屋は最初から無人
-  if(def.areaRates && Math.random() >= (def.areaRates[area] != null ? def.areaRates[area] : 1)){
+  if(def.areaRates && !(def.rateExempt && def.rateExempt(nodeId)) && Math.random() >= (def.areaRates[area] != null ? def.areaRates[area] : 1)){
    ns.monsters = []; ns.kind = 'monster'; ns.empty = true;
    def.defeatFn(nodeId);
    return '';
@@ -12342,7 +12344,7 @@ function _lairStartEncounterGeneric(key, nodeId){
   win: nodeId, lose:'DEAD', canFlee:true, fleeTo: (def.fleeTo && def.fleeTo(nodeId)) || _lastNodeId,
   onWin: ()=>{ def.defeatFn(nodeId); },
  };
- if(isNPCType) startCombatNPC({ enemies: monsters, autoTreasure:true, ...common });
+ if(isNPCType) startCombatNPC({ enemies: monsters, autoTreasure:true, barricade:!!(ns.cfg && ns.cfg.barricade), ...common });
  else startCombat({ enemies: monsters, ...common });
 }
 
@@ -16776,11 +16778,17 @@ function talkToPatron(townId){
    attr: ev.attr, level: ev.level, label:'話術',
    onSuccess:()=>{
     if(ev.win_lk) PC.lk += ev.win_lk;
-    if(ev.trust_delta) changeTrust(PC.town, ev.trust_delta);
+    // 領地の酒場の会話では、基点の町ではなく、その領地の「領民の信頼度」（prop.trust）に加算する。
+    // 領民の信頼度は年が変わると見直されて上書きされるので、加算分は年が変わればリセットされる
+    const _fiefProp = (/^FIEF_TAVERN/.test(currentNodeId||'') && PC._curFiefTavern) ? PC.properties?.[PC._curFiefTavern] : null;
+    let _fiefTrustUp = false;
+    if(_fiefProp && ev.trust_delta){
+     if(_fiefProp.trust != null){ _fiefProp.trust = Math.min(100, _fiefProp.trust + ev.trust_delta); _fiefTrustUp = true; }
+    } else if(ev.trust_delta && !_fiefProp) changeTrust(PC.town, ev.trust_delta);
     if(ev.win_jewel){ const j=generateJewel(); }
     const res = [];
     if(ev.win_lk) res.push(`運+${ev.win_lk}`);
-    if(ev.trust_delta) res.push(`信頼度+${ev.trust_delta}`);
+    if(ev.trust_delta) res.push(_fiefTrustUp ? `領民の信頼度+${ev.trust_delta}` : `信頼度+${ev.trust_delta}`);
     if(ev.win_jewel) res.push(' 鉱石の欠片を得た');
     updateHUD();
     _appendPatronPanel(
@@ -17855,6 +17863,7 @@ function dbgForceVaineEncounter(){
 }
 
 function rollNPCEncounter(){
+ if(travelState && travelState._winterRough) return null;   // エルシア〜ヴァルドヘイム間の荒野の冬：ほかの冒険者とは出会わない
  if(Math.random()>((travelState && travelState._wildOff) ? 0.001 : 0.04)) return null; // 4%（元8%の半分）／荒野の街道外は0.1%
  // レベル1〜5をランダムに（低レベルが出やすい重み付け）
  const lv = [1,1,1,2,2,3,3,4,5][Math.floor(Math.random()*9)];
@@ -18261,7 +18270,7 @@ function loadAutoSave(){
  PC._tavernThanks = {}; // 酒場のお礼（受け取り待ち）も、ロード前のセッションの残留を防ぐためリセットしてから代入する
  PC._formerCompanions = []; // かつての仲間の名簿も、ロード前のセッションの残留を防ぐためリセットしてから代入する
  _fcVisitLastDay = null;     // 来訪判定の基準日も、ロード後の最初の判定で現在日に合わせ直す
- delete PC._wild; delete PC._wildMaps; delete PC._wildChart; delete PC._wildCamps; delete PC._wildDwell; delete PC._wildCastles; delete PC._troupes; delete PC._taverns; delete PC._troupeContract; delete PC._arcs; delete PC._arcLog; delete PC._arcEpilogues; delete PC._arcLastStart; delete PC._arcLastType; delete PC._arcSeeds; delete PC._arcLetters; delete PC._arcReunions; delete PC._arcTravelerDone; delete PC._sagas; // 旅芸人の一座・護衛契約も、ロード前のセッションの残留を防ぐため消してから代入する
+ delete PC._jewelStock; delete PC._wild; delete PC._wildMaps; delete PC._wildChart; delete PC._wildCamps; delete PC._wildDwell; delete PC._wildCastles; delete PC._troupes; delete PC._taverns; delete PC._troupeContract; delete PC._arcs; delete PC._arcLog; delete PC._arcEpilogues; delete PC._arcLastStart; delete PC._arcLastType; delete PC._arcSeeds; delete PC._arcLetters; delete PC._arcReunions; delete PC._arcTravelerDone; delete PC._sagas; // 旅芸人の一座・護衛契約も、ロード前のセッションの残留を防ぐため消してから代入する
  Object.assign(PC, data.pc);
  Object.assign(GAME_TIME, data.gameTime);
  if(PC.invEquip){
@@ -18762,7 +18771,7 @@ function loadGame(slot){
  PC._tavernThanks = {}; // 酒場のお礼（受け取り待ち）も、ロード前のセッションの残留を防ぐためリセットしてから代入する
  PC._formerCompanions = []; // かつての仲間の名簿も、ロード前のセッションの残留を防ぐためリセットしてから代入する
  _fcVisitLastDay = null;     // 来訪判定の基準日も、ロード後の最初の判定で現在日に合わせ直す
- delete PC._wild; delete PC._wildMaps; delete PC._wildChart; delete PC._wildCamps; delete PC._wildDwell; delete PC._wildCastles; delete PC._troupes; delete PC._taverns; delete PC._troupeContract; delete PC._arcs; delete PC._arcLog; delete PC._arcEpilogues; delete PC._arcLastStart; delete PC._arcLastType; delete PC._arcSeeds; delete PC._arcLetters; delete PC._arcReunions; delete PC._arcTravelerDone; delete PC._sagas; // 旅芸人の一座・護衛契約も、ロード前のセッションの残留を防ぐため消してから代入する
+ delete PC._jewelStock; delete PC._wild; delete PC._wildMaps; delete PC._wildChart; delete PC._wildCamps; delete PC._wildDwell; delete PC._wildCastles; delete PC._troupes; delete PC._taverns; delete PC._troupeContract; delete PC._arcs; delete PC._arcLog; delete PC._arcEpilogues; delete PC._arcLastStart; delete PC._arcLastType; delete PC._arcSeeds; delete PC._arcLetters; delete PC._arcReunions; delete PC._arcTravelerDone; delete PC._sagas; // 旅芸人の一座・護衛契約も、ロード前のセッションの残留を防ぐため消してから代入する
  Object.assign(PC, data.pc);
  Object.assign(GAME_TIME, data.gameTime);
  // 旧版で魔法使いの仲間が持っていた弓などの遠距離武器は外す（魔法使いは飛び道具を使えない）
@@ -21804,7 +21813,50 @@ a: 野盗のキャンプ / 野盗キャンプ / 森の縁に張られた野盗�
 b: 浜に打ち上げられた小舟 / フレーバーテキスト / 砂に半ば埋もれた小舟の残骸。船底には大きな穴があき、フジツボが貼りついている。
 c: 雷に打たれた大木 / フレーバーテキスト / 幹が黒く裂けた大木が、疎林の中に立ち枯れている。根元には鳥の巣の跡がいくつも残る。
 d: 旅人の墓標 / フレーバーテキスト / 石を積んだ小さな墓標に、色あせた布が結ばれている。通りかかった誰かが、花を手向けた跡もある。
-2: 森の縁に細い煙が見える / 兆候 / キャンプ a のヒント`];
+2: 森の縁に細い煙が見える / 兆候 / キャンプ a のヒント`,`
+# route: ashveil__east
+# solo: ashveil
+# start: 0,5
+# dragon: 7,4 8,4 9,4 7,5 8,5 9,5 7,6 8,6 9,6
+# heading: E
+# days: 5
+# size: 12x11
+# terrain
+^^^^^^^^^^^^
+^n::n^^^^^^*
+n::::n:n^^**
+::n:::^^^^^*
+:::n::^:#:^n
+::::n:::::^:
+:::::n^:#:^:
+::n:::^^^^^:
+n:n::#::n:::
+^n::n^^^^n^^
+^^^^^^^^^^^^
+# objects
+............
+............
+...a........
+.....b......
+..1..c.....f
+.......g....
+...2d.......
+...3........
+........e...
+............
+............
+# sites
+1: 石を積んだ道しるべが、風に傾いている / 兆候 / 先人が残した目印
+2: 風に、かすかな硫黄の匂いが混じっている / 兆候 / 火口が近いことを示す
+3: 足跡に灰が積もり、どれもずいぶん古い / 兆候 / 近年、人が通っていない
+a: 崩れかけた炭焼き小屋 / フレーバーテキスト / 屋根が落ち、煤けた壁だけが残っている。灰の降る土地では、誰も長くは住めなかったらしい。
+b: 灰に埋もれた野営の跡 / フレーバーテキスト / 石で囲んだ焚き火の跡が、薄く灰を被っている。置き去りにされた鶴嘴の柄は、半ば炭になっていた。
+c: 黒い岩の転がる涸れ谷 / フレーバーテキスト / 艶のある黒い岩が、谷底に無数に転がっている。割れた断面は、ガラスのように光を返す。
+d: 煤けた石積みの標 / フレーバーテキスト / 先人が積んだらしい石の標。「火口へ近づくな」と、削った文字がかろうじて読める。
+e: 冷え固まった溶岩の流れ / フレーバーテキスト / 黒い舌のような溶岩が、荒地を横切って固まっている。足を乗せると、まだ微かに温かい。
+f: 山脈の関門 / フレーバーテキスト / 切り立った岩壁が左右から迫り、その間を一本の裂け目が貫いている。先は崩れた岩で埋まり、人の通れる様子はない。
+g: 火口を見下ろす岩棚 / フレーバーテキスト / 足元から熱気が立ちのぼり、遠く赤い光がちらついている。ここから先は、何かの縄張りだ。
+`];
 const WILD_MAPS = {};
 
 function wildParseMap(src){
@@ -21816,6 +21868,9 @@ function wildParseMap(src){
   if((mm = l.match(/^#\s*route:\s*(\S+)/))){ m.key = mm[1]; return; }
   if((mm = l.match(/^#\s*heading:\s*(\S+)/))){ m.heading = mm[1]; return; }
   if((mm = l.match(/^#\s*days:\s*(\d+)/))){ m.dps = parseInt(mm[1], 10); return; }
+  if((mm = l.match(/^#\s*solo:\s*(\S+)/))){ m.solo = mm[1]; return; }   // 街道のない行き止まりの地図（1つの町からだけ入る）
+  if((mm = l.match(/^#\s*start:\s*(\d+)\s*,\s*(\d+)/))){ m.start = [parseInt(mm[1], 10), parseInt(mm[2], 10)]; return; }
+  if((mm = l.match(/^#\s*dragon:\s*(.*)$/))){ m.dragon = {}; mm[1].trim().split(/\s+/).forEach(x=>{ m.dragon[x] = 1; }); return; }
   if(/^#\s*size:/.test(l)) return;
   if(/^#\s*terrain\s*$/.test(l)){ mode = 't'; return; }
   if(/^#\s*objects\s*$/.test(l)){ mode = 'o'; return; }
@@ -21832,9 +21887,13 @@ function wildParseMap(src){
  if(m.h !== 11) throw new Error('行数が11ではない');
  if(WILD_HEADINGS.indexOf(m.heading) < 0) throw new Error('headingが不正');
  if(m.dps !== 1 && m.dps !== 5) throw new Error('daysが不正（1か5）');
- if(m.terrain.some(r=>r.length !== m.w) || m.objects.length !== m.h || m.objects.some(r=>r.length !== m.w)) throw new Error('列数が揃っていない');
- if(m.terrain[5] !== '='.repeat(m.w)) throw new Error('中央の行が街道ではない');
- m.terrain.forEach((r,i)=>{ if(i !== 5 && r.indexOf('=') >= 0) throw new Error('街道以外の行に=がある'); });
+ if(m.terrain.some(r=>r.length !== m.w) || m.objects.length !== m.h || m.objects.some(r=>r.length !== m.w)) throw new Error('列数が揃っていない'); if(m.solo){   // 街道のない地図：=は使わない
+  if(m.terrain.some(r=>r.indexOf('=') >= 0)) throw new Error('solo地図に=がある');
+  if(!m.start) m.start = [0, 5];
+ } else {
+  if(m.terrain[5] !== '='.repeat(m.w)) throw new Error('中央の行が街道ではない');
+  m.terrain.forEach((r,i)=>{ if(i !== 5 && r.indexOf('=') >= 0) throw new Error('街道以外の行に=がある'); });
+ }
  m.k = WILD_HEADINGS.indexOf(m.heading);
  return m;
 }
@@ -22036,6 +22095,7 @@ function wildChartGet(key){
  return PC._wildChart[key];
 }
 function wildRouteLabel(key){
+ if(WILD_MAPS[key] && WILD_MAPS[key].solo) return `${(TOWNS[WILD_MAPS[key].solo] || {}).name || WILD_MAPS[key].solo}の東の山岳地帯`;
  const p = key.split('__').map(id=>(TOWNS[id] || {}).name || id);
  return `${p[0]}〜${p[1]}間の荒野`;
 }
@@ -22078,7 +22138,7 @@ function wildIconSvg(kind, x, y, S, faint){
 }
 // そのマスに出すアイコン。{kind, faint} か null。町＝街道の両端（記録されていれば）、場所＝立ったマス、城塞・塔＝見えただけでも薄く
 function wildCellIcon(map, c, r, bits){
- if(r === 5 && (c === 0 || c === map.w - 1) && (bits & 1)) return {kind:'town', faint:false};
+ if(r === 5 && (c === 0 || (c === map.w - 1 && !map.solo)) && (bits & 1)) return {kind:'town', faint:false};
  const o = map.objects[r] && map.objects[r][c];
  const site = o && !/\d/.test(o) && map.sites && map.sites[o];
  if(!site) return null;
@@ -22091,7 +22151,7 @@ function wildCellIcon(map, c, r, bits){
 function wildChartNames(map, key, list){
  const ids = key.split('__'), towns = [], sites = [];
  list.forEach(o=>{
-  if(o.r === 5 && (o.c === 0 || o.c === map.w - 1) && (o.bits & 1)){ const id = ids[o.c === 0 ? 0 : 1]; towns.push((TOWNS[id] || {}).name || id); }
+  if(o.r === 5 && (o.c === 0 || (o.c === map.w - 1 && !map.solo)) && (o.bits & 1)){ const id = ids[o.c === 0 ? 0 : 1]; towns.push((TOWNS[id] || {}).name || id); }
   const ch = map.objects[o.r] && map.objects[o.r][o.c];
   if((o.bits & 4) && ch && !/\d/.test(ch) && map.sites && map.sites[ch]) sites.push(map.sites[ch].name);
  });
@@ -22347,6 +22407,7 @@ function wildTxt(){
      + ((map === WILD_MAPS[PC._wild.key] && (PC._wild.key + ':' + cell.o) === NERGOL_WILD_SITE && PC._nergolSurfKnown && PC._nergolSurfKnown.surf4) ? `<br><span style="color:#c8b8a0;font-size:calc(var(--font-sm) - 1px)">塚の斜面には、地下へ下る石の階段が口を開けている。</span>` : '')
      + ((map === WILD_MAPS[PC._wild.key] && (PC._wild.key + ':' + cell.o) === NERGOL_WILD_SITE && PC._nergolSurfKnown && PC._nergolSurfKnown.surf5) ? `<br><span style="color:#c8b8a0;font-size:calc(var(--font-sm) - 1px)">塚の裾野には、崩れかけた石の階段が地下へ続いている。</span>` : '')
      + ((map === WILD_MAPS[PC._wild.key] && (PC._wild.key + ':' + cell.o) === NERGOL_WILD_SITE && PC._nergolSurfKnown && PC._nergolSurfKnown.surfV) ? `<br><span style="color:#c8b8a0;font-size:calc(var(--font-sm) - 1px)">塚の窪みには、草に隠れた石段が地下へ続いている。</span>` : '')
+     + ((map === WILD_MAPS[PC._wild.key] && (PC._wild.key + ':' + cell.o) === NERGOL_WILD_SITE && PC._nergolSurfKnown && PC._nergolSurfKnown.doorC) ? `<br><span style="color:#c8b8a0;font-size:calc(var(--font-sm) - 1px)">塚の外れの岩陰には、岩肌と見分けのつかない扉が隠れている。</span>` : '')
      + (typeof BUILD_MODE !== 'undefined' && BUILD_MODE === 'dev' && wildSiteHasDesc(site) && site.memo ? `<br><span style="color:#8898a8;font-size:calc(var(--font-sm) - 3px)">【開発用メモ】${site.memo}</span>` : '')
      + `</div>`;
   }
@@ -22380,6 +22441,10 @@ function wildChoices(){
   const tid = w.key.split('__')[w.col === 0 ? 0 : 1];
   const tname = (TOWNS[tid] || {}).name || tid;
   out.push({label: `${tname}の町に入る`, fn: ()=>wildEnterTown(tid)});
+ }
+ // 街道のない地図：入口のマスから、入ってきた町へ戻れる
+ if(map.solo && w.col === map.start[0] && w.row === map.start[1]){
+  out.push({label: `${(TOWNS[map.solo] || {}).name || map.solo}の町へ戻る`, fn:()=>wildEnterTown(map.solo)});
  }
  // 荒野のダンジョン（丘を掘り抜いた遺跡など）の入口
  out.push(...hruinWildChoices());
@@ -22430,6 +22495,25 @@ function wildBuildGrid(items){
  return g;
 }
 
+// ── 街道のない地図（アッシュヴェイルの東の山岳地帯）専用の遭遇表 ──
+const WILD_SOLO_FOE = {
+ wolf:  { name:'灰色ウルフ', mr:28, armor:0, isHuman:false, minCount:1, maxCount:1, desc:'灰にまみれた毛皮の狼が、岩陰から牙を剥いてきた！' },
+ lizard:{ name:'灰かぶりの大蜥蜴', mr:40, armor:3, isHuman:false, minCount:1, maxCount:1, desc:'灰色の鱗をもつ大蜥蜴が、岩の間から這い出して襲いかかってきた！' },
+ miner: { name:'鉱夫くずれの盗賊', mr:22, armor:1, isHuman:true, minCount:1, maxCount:1, desc:'鶴嘴を担いだ、荒んだ身なりの男たちが行く手を塞いだ！', talkDesc:'鉱夫くずれの男が、鶴嘴で肩を叩きながら「通りたけりゃ置いていくものがあるだろう」と笑っている。' },
+ garg:  { name:'ガーゴイル', mr:60, armor:5, isHuman:false, minCount:1, maxCount:1, desc:'岩壁の一部だと思っていた石像が動き出し、翼を広げて舞い降りてきた！' },
+ troll: { name:'トロール', mr:55, armor:5, isHuman:false, language:'トロール語', minCount:1, maxCount:1, desc:'巨大なトロールが岩の陰から立ち上がった！', talkDesc:'トロールが低い声で唸っている。トロール語が分かれば、話は通じるかもしれない。' },
+ golem: { name:'黒曜石のゴーレム', mr:80, armor:6, isHuman:false, single:true, minCount:1, maxCount:1, desc:'黒く艶めく岩の塊が、きしむ音を立てて起き上がった！あたりの黒い岩は、すべてこれの仲間かもしれない。' },
+ giant: { name:'ストーンジャイアント', mr:65, armor:4, isHuman:false, single:true, minCount:1, maxCount:1, desc:'岩と見紛う巨人が、のそりと身を起こした！' },
+ dragon:{ name:'伝説級のレッドドラゴン', dragon:true, single:true, minCount:1, maxCount:1,
+  desc:'熱風が吹き下ろし、頭上に巨大な影が落ちた。赤い鱗に覆われた竜が、翼を広げて降りてくる——この火山の主だ！' },
+};
+function wildSoloPool(map, terrain, col, row){
+ const F = WILD_SOLO_FOE;
+ if(map.dragon && map.dragon[col + ',' + row]) return [F.golem, F.golem, F.giant, F.dragon, F.dragon];   // 火口のまわり
+ if(terrain === 'n') return [F.garg, F.troll, F.wolf];
+ return [F.wolf, F.wolf, F.lizard, F.miner];
+}
+
 // 荒野の地形 → エンカウントテーブルを使う地方（街道・未指定は、従来どおり町の地方）
 const WILD_TERRAIN_REGION = {
  '.':'khazan_region', 't':'khazan_region', ':':'khazan_region', 'w':'khazan_region',
@@ -22453,7 +22537,7 @@ function wildRegionFor(key, terrain, col){
 }
 
 // 荒野モードでの移動：通常の旅の仕組み（advanceDaysAnimated）をそのまま使う。1マスぶんの進行バーを出す
-function wildRoadWalk(f, nc, nr, sd, slow){
+function wildRoadWalk(f, nc, nr, sd, slow, stuck, winterRough){
  const w = PC._wild;
  const map = WILD_MAPS[w.key];
  const ci = (f + map.k) % 8;
@@ -22476,10 +22560,16 @@ function wildRoadWalk(f, nc, nr, sd, slow){
  }
  advanceDaysAnimated(sd, ()=>{
   const _pc = w.col, _pr = w.row;   // 来たマス（城から追い出されたときに戻る）
+  if(stuck){   // 冬の雪に阻まれて、進めなかった
+   w.days += sd;
+   w.msg = `${sd}日かけて${where}を${WILD_COMPASS[ci]}へ進もうとしたが、深い雪に阻まれ、先へは進めなかった。`;
+   go('WILDERNESS');
+   return;
+  }
   w.lastDir = [WILD_VEC[f][0], WILD_VEC[f][1]];   // 直前に進んだ向き（地図の現在地の矢印）
   w.col = nc; w.row = nr; w.days += sd;
   wildMarkVisited();
-  w.msg = `${sd}日かけて${where}を${WILD_COMPASS[ci]}へ進んだ。` + (slow > 1 ? `（${dest.def.name}のため進みが遅い）` : '');
+  w.msg = `${sd}日かけて${where}を${WILD_COMPASS[ci]}へ進んだ。` + (slow > 1 ? `（${dest.def.name}のため進みが遅い）` : '') + (winterRough ? '（冬の雪のため進みが遅い）' : '');
   go('WILDERNESS');
   // 野盗のキャンプのあるマスに着いたら、キャンプイベントを始める（6か月以内に潰したキャンプは出ない）
   const camp = wildCampAt(map, nc, nr);
@@ -22495,11 +22585,16 @@ function wildRoadWalk(f, nc, nr, sd, slow){
  if(ts){
   ts.method = 'walk';
   ts.crossRegion = w.cross !== false;
+  ts._winterRough = !!winterRough;   // 冬のエルシア〜ヴァルドヘイム間：ほかの冒険者に会わず、雪トロルが出る
   ts._wildStep = true;            // 最終日にも遭遇などの判定を行う（通常の旅の「到着日」の免除をしない）
   if(!onRoad){
    ts._wildRegion = wildRegionFor(w.key, dest.t, nc);  // 地形に応じた地方のエンカウントテーブル・風景描写
    ts._wildCount9 = true;                                  // 敵は1〜9体
    ts._wildOff = true;                                     // 街道の外（道を含む文言・商人・NPC率の制御）
+  }
+  if(map.solo){   // 街道のない地図：この地図専用の遭遇表
+   ts._wildRegion = 'draklim_region';
+   ts._wildPool = wildSoloPool(map, dest.t, nc, nr);
   }
   ts.arriveLabel = onRoad ? ' 街道を先へ進む' : ' 荒野を先へ進む';
   ts.destLabel = '次の地点';
@@ -22570,9 +22665,12 @@ function wildMove(f){
  if(!c || c.def.block) return;
  const msgs = [], acc = {hunger: 0};
  const slow = WILD_TERRAIN_SLOW[c.t] || 1;
- const sd = wildStepDaysFor(w.quake, slow, map.dps);
+ // エルシア〜ヴァルドヘイム間の荒野で冬になると、進めるのは16%だけ。進めても進めなくても日数は2倍かかる
+ const _winterRough = (w.key === 'elsia__valdheim' && typeof isWinter === 'function' && isWinter());
+ const sd = wildStepDaysFor(w.quake, slow * (_winterRough ? 2 : 1), map.dps);
+ const _stuck = _winterRough && Math.random() >= 0.16;
  // 仮：街道の外のマスも、通常の旅と同じ1日ごとの処理（遭遇・イベントなど）で進める（地形ごとのイベントは後で作る）
- wildRoadWalk(f, nc, nr, sd, slow);
+ wildRoadWalk(f, nc, nr, sd, slow, _stuck, _winterRough);
  return;
  for(let d = 0; d < sd; d++){
   if(wildPassDay(msgs, acc) === 'dead') return;
@@ -22966,6 +23064,9 @@ function wildReturn(back){
   nd = Math.max(1, Math.min(T - 1, T - nd));
   PC.town = toId;
   updateHUD();
+ } else if(PC.town !== toId){   // 町から直接荒野へ出た場合は、現在地が出発した町のまま。目的地の町に着いたときに更新されるよう、ここで合わせる
+  PC.town = toId;
+  updateHUD();
  }
  PC._wild = null;
  drawScene('travel');
@@ -23014,11 +23115,13 @@ function wildTownOpen(townId){
  if(PC._troupeContract){ showSaveToast('一座との護衛契約中は、荒野へ出られない'); return; }
  if(typeof isGuardLockedOut === 'function' && isGuardLockedOut(townId)){ showSaveToast('衛兵に顔を見られた以上、正面から町を出るのは難しそうだ'); return; }
  if(document.getElementById('wild-town-ask')) return;
- const keys = wildTownKeys(townId).filter(k=>{
+ const keys = wildTownKeys(townId);   // 冬に遮断されている方面も、選べない形で並べる
+ const _blocked = k=>{
+  if(WILD_MAPS[k].solo) return false;
   const other = k.split('__').find(x=>x !== townId);
-  return !(typeof isRouteWinterBlocked === 'function' && isRouteWinterBlocked(townId, other));
- });
- if(!keys.length){ showSaveToast(' 冬期のため、街道が雪で遮断されている'); return; }
+  return !!(typeof isRouteWinterBlocked === 'function' && isRouteWinterBlocked(townId, other));
+ };
+ if(!keys.length || keys.every(_blocked)){ showSaveToast(' 冬期のため、街道が雪で遮断されている'); return; }
  const food = PC._food || 0;
  let foodHtml = `食料：あと<b>${food}日分</b>`;
  if(food <= 0) foodHtml = `<span style="color:#e08060">食料がありません。荒野に出れば、すぐに飢えが始まります。</span>`;
@@ -23032,19 +23135,34 @@ function wildTownOpen(townId){
  ov.style.cssText = 'position:fixed;inset:0;background:#000a;z-index:9997;display:flex;align-items:center;justify-content:center;padding:16px';
  const btns = keys.map((k,i)=>{
   const other = k.split('__').find(x=>x !== townId);
-  return `<button class="wild-btn" data-i="${i}">${keys.length > 1 ? tn(other) + '方面の街道から荒野へ出る' : '荒野へ出る'}</button>`;
+  if(WILD_MAPS[k].solo) return `<button class="wild-btn" data-i="${i}">東の山岳地帯へ向かう</button>`;
+  if(_blocked(k)) return `<button class="wild-btn" data-i="${i}" disabled style="opacity:.5;cursor:default">${tn(other)}方面の街道（冬季は通れない）</button>`;
+  return `<button class="wild-btn" data-i="${i}">${tn(other)}方面の街道から荒野へ出る</button>`;
  }).join('');
  ov.innerHTML = `<div style="background:var(--info-bg);border:2px solid #686048;border-radius:6px;padding:16px;max-width:420px;width:100%;color:#e8e0d0;font-size:calc(var(--font-sm));line-height:1.7">
   <div style="color:#f0ece0;font-size:calc(var(--font-sm) + 2px);margin-bottom:8px">荒野へ出ますか？</div>
-  <div>${tn(townId)}を発ち、街道を外れて荒野へ足を踏み入れます。地図はなく、1マスごとに日数がかかります。</div>
+  <div>${keys.length === 1 && WILD_MAPS[keys[0]].solo ? `${tn(townId)}を発ち、東の山岳地帯へ踏み入ります。道はなく、地図もありません。1マスごとに日数がかかります。` : `${tn(townId)}を発ち、街道を外れて荒野へ足を踏み入れます。地図はなく、1マスごとに日数がかかります。`}</div>
   <div style="margin-top:8px">${foodHtml}</div>${questHtml}
   <div style="display:flex;flex-direction:column;gap:6px;margin-top:12px">${btns}<button class="wild-btn" id="wta-cancel">やめる</button></div></div>`;
  document.body.appendChild(ov);
  const close = ()=>{ const o = document.getElementById('wild-town-ask'); if(o) o.remove(); };
- ov.querySelectorAll('button[data-i]').forEach(b=>{ b.onclick = ()=>{ close(); wildBeginFromTown(townId, keys[+b.dataset.i]); }; });
+ ov.querySelectorAll('button[data-i]:not([disabled])').forEach(b=>{ b.onclick = ()=>{ close(); wildBeginFromTown(townId, keys[+b.dataset.i]); }; });
  document.getElementById('wta-cancel').onclick = close;
 }
 function wildBeginFromTown(townId, key){
+ const _m = WILD_MAPS[key];
+ if(_m && _m.solo){   // 街道のない地図：町から直接、入口のマスに立つ
+  PC._wild = {
+   key, fromId: townId, toId: townId, solo: true, rev: false, cross: false,
+   col: _m.start[0], row: _m.start[1], frac: 0,
+   travel: {totalDays: 0, daysDone: 0, method: 'walk'},
+   days: 0, startDay: GAME_TIME.totalDays, quake: 1,
+   msg: `${(TOWNS[townId]||{}).name || townId}を発ち、東の山岳地帯へ足を踏み入れた。`,
+  };
+  wildMarkVisited();
+  go('WILDERNESS');
+  return;
+ }
  const other = key.split('__').find(x=>x !== townId);
  const r = getRoute(townId, other);
  const total = Math.max(2, (r && r.days && r.days.walk) || 10);
@@ -29729,6 +29847,44 @@ function renderAlignmentWidget(ethics, order){
  </div>`;
 }
 
+// 雇った人（荷運び人夫・領地の鍛冶師）の生まれた日。年齢はminAge〜maxAge歳から決める
+function _hireBirthDay(minAge, maxAge){
+ const age = minAge + Math.floor(Math.random()*(maxAge - minAge + 1));
+ return GAME_TIME.totalDays - age*365 - Math.floor(Math.random()*365);
+}
+// 人夫と鍛冶師の加齢。仲間と同じ人間の寿命・老衰の基準を使う
+function checkHireAging(){
+ const params = AGING_PARAMS.human;
+ // 荷運び人夫：老衰でST・CONが下がり（運搬量はSTに比例）、寿命で天寿を全うする。荷は持ち主の手元に戻る
+ const p = PC._porter;
+ if(p){
+  if(p.birthDay == null) p.birthDay = _hireBirthDay(20, 50);   // 古いセーブデータ
+  const ageYears = (GAME_TIME.totalDays - p.birthDay) / 365;
+  if(ageYears >= params.lifespan){
+   _withSel('porter', _carReturnAll);
+   PC._porter = null; updateHUD();
+   showSaveToast(` 人夫の${p.name}が天寿を全うした。預けていた荷は、それぞれの持ち主の手元に戻った`);
+  } else if(ageYears > params.declineStart){
+   const expected = Math.floor((ageYears - params.declineStart) / 5), actual = p._declineCount || 0;
+   if(expected > actual){
+    for(let i = 0; i < expected - actual; i++){ p.st = Math.max(1, p.st - 1); p.con = Math.max(1, p.con - 1); }
+    p.cap = p.st * 100;
+    p._declineCount = expected;
+   }
+  }
+ }
+ // 領地の鍛冶師：寿命で天寿を全うし、村の鍛冶師が炉に入る
+ Object.values(PC.properties || {}).forEach(prop=>{
+  const sm = prop && prop.smith;
+  if(!sm) return;
+  if(sm.birthDay == null) sm.birthDay = _hireBirthDay(40, 60);   // 古いセーブデータ
+  if((GAME_TIME.totalDays - sm.birthDay) / 365 < params.lifespan) return;
+  const old = smithyTitle(sm);
+  smithyLeave(prop);
+  prop.smith = smithyNewSmith(1);
+  showSaveToast(` ${old}が天寿を全うした。預けていた品は、持ち主の手元に戻った。空いた炉には${smithyTitle(prop.smith)}が入った`);
+ });
+}
 function checkNPCAging(){
  const _applyDecline = (npc)=>{
   if(npc.con <= 0) return;
@@ -29782,6 +29938,7 @@ function checkNPCAging(){
    if(deathMsg) addLifeEvent('', deathMsg);
   });
  });
+ try{ checkHireAging(); }catch(e){ console.warn('checkHireAging', e); }
 }
 
 const TIME_COST = {
@@ -39582,7 +39739,7 @@ function _porterRoll(){
  const r3 = ()=>d6()+d6()+d6();
  const st = r3(), con = r3();
  const trait = Math.floor(Math.random()*PORTER_TRAITS.length);
- return {name:NPC_NAMES[Math.floor(Math.random()*NPC_NAMES.length)], trait, st, con, wage:2*(st+con), cap:st*100, boxes:{}, inDungeon:false};
+ return {name:NPC_NAMES[Math.floor(Math.random()*NPC_NAMES.length)], trait, st, con, wage:2*(st+con), cap:st*100, boxes:{}, inDungeon:false, birthDay:_hireBirthDay(20, 50)};
 }
 function porterTrait(p){ return PORTER_TRAITS[(p && p.trait) || 0] || PORTER_TRAITS[0]; }
 function _porterCandidates(townId){
@@ -48626,6 +48783,31 @@ function showFiefPlaza(townId){
   ...((charter && !charter.coachRoad && (prop?.population||0) >= FIEF_COACH_MIN_POP && fiefCoachAllowed(townId)) ? [{label:' 街道を整える（馬車を通す）', fn:()=>showFiefRoadInvest(townId)}] : []),
   ...((charter && charter.coachRoad) ? [{label:`← 町へ戻る（乗合馬車・${fiefCoachDays(charter, townId)}日・${fiefCoachFare(charter)}GP）`, fn:()=>travelBackFromFief(townId, 'coach')}] : []),
   {label:(charter && charter.coachRoad) ? '← 町へ戻る（徒歩）' : '← 町へ戻る', fn:()=>travelBackFromFief(townId)},
+  {label:' 領民と話す', fn:()=>showFiefTalk(townId)},   // 町へ戻るの下：下位画面から「戻る」を連打しても、町への移動を始めてしまわないように置く
+ ]);
+ scrollToTop();
+}
+
+// 領民と話す（何も消費しない。領民の数に応じた世間話だけ）
+const FIEF_TALK_LINES = [
+ ['「ここへ来て日が浅くてね。まだ、畑の畝もろくに立っていません」','「夜は静かすぎて、かえって眠れないんですよ」','「人が少ないぶん、顔を合わせれば誰とでも話せます。悪くないものです」'],
+ ['「ようやく、顔ぶれにも慣れてきました。ここも少しずつ村らしくなってきましたよ」','「井戸端で話し込むのが、毎日の楽しみになりました」','「領主様のおかげで、春の種まきを心配せずに済みそうです」'],
+ ['「近ごろは行商人も寄ってくれるようになりました。何かと助かっています」','「子どもたちが走り回る声がして、にぎやかになりました」','「ここに来てよかったと、みんなで言い合っているんです」'],
+ ['「昔の砦跡だったとは、とても思えないと旅の人によく言われます」','「祭りの相談で、夜までみんなが集まっているんです」','「ここで生まれる子も増えてきました。この土地の話は、きっとこの子らが語り継ぎます」'],
+];
+function showFiefTalk(townId){
+ const charter = getFiefCharterByAnchor(townId);
+ const prop = charter?.fiefId ? PC.properties?.[charter.fiefId] : null;
+ const pop = prop?.population || 0;
+ const tier = pop < 20 ? 0 : pop < 100 ? 1 : pop < 300 ? 2 : 3;
+ const arr = FIEF_TALK_LINES[tier];
+ const story = document.getElementById('story');
+ story.innerHTML = ` <span style="color:#f0ece0">${prop?.fiefName ? prop.fiefName+'の広場' : '広場'}</span><br><br>`
+  +`<span style="color:#c8b8a0">通りかかった領民に声をかけた。</span><br><br>`
+  +`<span style="color:#e8e4d8">${arr[Math.floor(Math.random()*arr.length)]}</span>`;
+ renderChoices([
+  {label:' もう少し話す', fn:()=>showFiefTalk(townId)},
+  {label:'← 広場に戻る', fn:()=>showFiefPlaza(townId)},
  ]);
  scrollToTop();
 }
@@ -48733,6 +48915,20 @@ function smithyWeaponTable(tier){
  return _SMITHY_W_CACHE[tier] = t;
 }
 function smithyArmorTable(tier){ return tier >= 2 ? ARMOR_TABLE_KHAZAN : ARMOR_TABLE; }
+// 注文で打ってもらえる武器：その鍛冶屋の店頭（買う）に並ばないものだけ。店頭の品は、買えば済むので注文には出さない。
+// 格1：カザーヌの表にある品（店頭は基本の武器だけ）。格2：各地方の名匠の品。格3：店頭にすべて並ぶので、注文できるものはない
+let _SMITHY_ORDER_CACHE = {};
+function smithyOrderTable(tier){
+ if(_SMITHY_ORDER_CACHE[tier]) return _SMITHY_ORDER_CACHE[tier];
+ const shop = new Set(smithyWeaponTable(tier).map(w=>w.name));
+ const seen = new Set(); const out = [];
+ [...WEAPONS_TABLE_KHAZAN, ...WEAPONS_TABLE_ELSIA, ...WEAPONS_TABLE_AL_RASHID, ...WEAPONS_TABLE_YELDUN, ...WEAPONS_TABLE_VALDHEIM, ...WEAPONS_TABLE_NERIA].forEach(w=>{
+  if(!w || w.wizard || shop.has(w.name) || seen.has(w.name)) return;
+  if(w._masterpiece && tier < 2) return;   // 名匠の品は、腕利き以上の鍛冶師だけが打てる
+  seen.add(w.name); out.push(w);
+ });
+ return _SMITHY_ORDER_CACHE[tier] = out;
+}
 function _smithyAllWeaponNames(){
  return new Set([...WEAPONS_TABLE,...WEAPONS_TABLE_KHAZAN,...WEAPONS_TABLE_ELSIA,...WEAPONS_TABLE_AL_RASHID,...WEAPONS_TABLE_YELDUN,...WEAPONS_TABLE_VALDHEIM,...WEAPONS_TABLE_NERIA].map(w=>w.name));
 }
@@ -48742,7 +48938,7 @@ function smithyForgeable(w){
 }
 function smithyNewSmith(tier){
  const t = SMITHY_TIERS[tier];
- return { tier, name: SMITHY_NAMES[Math.floor(Math.random()*SMITHY_NAMES.length)], look: t.looks[Math.floor(Math.random()*t.looks.length)], paidKey: _fiefMonthKey(GAME_TIME.totalDays) };
+ return { tier, name: SMITHY_NAMES[Math.floor(Math.random()*SMITHY_NAMES.length)], look: t.looks[Math.floor(Math.random()*t.looks.length)], paidKey: _fiefMonthKey(GAME_TIME.totalDays), birthDay:_hireBirthDay(40, 60) };
 }
 function smithyTitle(sm){ return `${SMITHY_TIERS[sm.tier].label}の${sm.name}`; }
 function smithyDaysText(d){ return d >= 30 ? `${Math.ceil(d/30)}か月` : `${d}日`; }
@@ -48822,7 +49018,7 @@ function showSmithy(fiefId){
  const ch = [];
  if(ready) ch.push({label:' 預けた品を受け取る', fn:()=>smithyCollect(fiefId)});
  ch.push({label:' 武器・防具を買う', fn:()=>smithyOpenShop(fiefId)});
- if(!job) ch.push({label:' 武器を打ってもらう（注文）', fn:()=>smithyOrderMenu(fiefId)});
+ if(!job && smithyOrderTable(tier).length) ch.push({label:' 武器を打ってもらう（注文）', fn:()=>smithyOrderMenu(fiefId)});
  if(tier >= 2 && !job) ch.push({label:' 武器を鍛えてもらう', fn:()=>smithyForgeList(fiefId)});
  ch.push({label:' 鍛冶師を雇う・替える', fn:()=>smithyHireMenu(fiefId)});
  ch.push({label:'← 施設一覧に戻る', fn:()=>{ const charter = getFiefCharter(fiefId); showFiefFacilityList(charter?.anchorTownId, fiefId); }});
@@ -48869,9 +49065,9 @@ function smithyHireMenu(fiefId){
 function smithyOrderMenu(fiefId){
  const prop = PC.properties?.[fiefId]; if(!prop || !prop.smith) return;
  const sm = prop.smith;
- const tbl = smithyWeaponTable(sm.tier).filter(w=>!w.wizard);
+ const tbl = smithyOrderTable(sm.tier);
  document.getElementById('story').innerHTML = ` <span style="color:#f0ece0">武器を打ってもらう</span><br><br>`
-  +`<span style="color:#c8b8a0">打ち上がるまで、二週間はかかる。代金は前払いで、出来上がりは領地に来たときに受け取る。</span>`;
+  +`<span style="color:#c8b8a0">店先に並んでいない武器を、鍛冶師に打ってもらう。打ち上がるまで、二週間はかかる。代金は前払いで、出来上がりは領地に来たときに受け取る。</span>`;
  const ch = tbl.map((it, i)=>({label:` ${it.name}（${it.dice}D${_smSign(it.adds)}・${it.cost}GP）`, fn:()=>smithyOrderConfirm(fiefId, it.name)}));
  ch.push({label:'← 鍛冶屋に戻る', fn:()=>showSmithy(fiefId)});
  renderChoices(ch);
@@ -48880,7 +49076,7 @@ function smithyOrderMenu(fiefId){
 function smithyOrderConfirm(fiefId, itemName){
  const prop = PC.properties?.[fiefId]; if(!prop || !prop.smith) return;
  if(prop.smithJob){ showSmithy(fiefId); return; }
- const it = smithyWeaponTable(prop.smith.tier).find(w=>w.name===itemName);
+ const it = smithyOrderTable(prop.smith.tier).find(w=>w.name===itemName);
  if(!it){ showSmithy(fiefId); return; }
  const enough = totalCP(PC) >= it.cost*100;
  document.getElementById('story').innerHTML = ` <span style="color:#f0ece0">注文</span><br><br>`
@@ -49034,7 +49230,7 @@ function fiefOpenShop(fiefId){
  const pop = (PC.properties?.[fiefId]?.population) || 0;
  window._fiefShopFiefId = fiefId;
  window._settleShopStage = pop >= 200 ? 1 : 2;     // 1＝村の店並み／2＝さびれた店並み
- window._settleShopTitle = ' ' + ((PC.properties?.[fiefId]?.fiefName) || '領地') + 'の市場の装備屋';
+ window._settleShopTitle = ' ' + ((PC.properties?.[fiefId]?.fiefName) || '領地') + 'の市場の雑貨屋';
  showIngameShop('__merchant__');
 }
 function showFiefFacilityVisit(fiefId, facilityId){
@@ -49049,7 +49245,7 @@ function showFiefFacilityVisit(fiefId, facilityId){
   +(popFlavor ? `<br><br><span style="color:#b8a888">${popFlavor}</span>` : '');
  renderChoices([
   ...(facilityId === 'tavern' ? [{label:' 酒場に入る', fn:()=>{ PC._curFiefTavern = fiefId; go('FIEF_TAVERN'); }}] : []),
-  ...(facilityId === 'market' ? [{label:' 装備屋を見る', fn:()=>fiefOpenShop(fiefId)}] : []),
+  ...(facilityId === 'market' ? [{label:' 雑貨屋を見る', fn:()=>fiefOpenShop(fiefId)}] : []),
   {label:'← 施設一覧に戻る', fn:()=>{
    const charter = getFiefCharter(fiefId);
    showFiefFacilityList(charter?.anchorTownId, fiefId);
@@ -51603,17 +51799,24 @@ function rollTravelEncounter(){
  return Math.random() < 0.08 * mult;
 }
 
+// 冬のエルシア〜ヴァルドヘイム間の荒野に出る敵
+const SNOW_TROLL = { name:'雪トロル', mr:100, armor:5, isHuman:false, language:'トロール語', minCount:1, maxCount:6, fixedCount:true,
+ desc:'吹雪の向こうから、雪をかぶった巨大なトロールが、のっそりと現れた！', talkDesc:'雪まみれのトロールが、低い声で唸っている。トロール語が分かれば、話は通じるかもしれない。' };
 function pickTravelEnemy(){
  // 荒野の移動中は、いるマスの地形に応じた地方のエンカウントテーブルを使う（街道のマスは従来どおり）
  const regionKey = (travelState && travelState._wildRegion) || getRegionKey(PC.town);
- let pool = TRAVEL_ENEMIES.concat(REGION_TRAVEL_ENEMIES[regionKey] || []);
+ let pool = (travelState && travelState._wildPool) ? travelState._wildPool.slice() : TRAVEL_ENEMIES.concat(REGION_TRAVEL_ENEMIES[regionKey] || []);
+ if(travelState && travelState._winterRough){   // 冬の雪トロル：通常の敵と同じ割合で混ぜる
+  const n = pool.length;
+  for(let i=0;i<n;i++) pool.push(SNOW_TROLL);
+ }
  if(hfortBanditsSuppressed(regionKey)) pool = pool.filter(e=>BANDIT_ENEMY_NAMES.indexOf(e.name) < 0); // 廃砦の盗賊団を一掃している間は、盗賊・山賊が出ない
  const template = pool[Math.floor(Math.random() * pool.length)];
  const isCross = travelState?.crossRegion || false;
  const _wild9 = !!(travelState && travelState._wildCount9); // 荒野（街道の外）は1〜9体
- const minC = isCross ? 1 : template.minCount;
- const maxC = _wild9 ? 9 : (isCross ? 3 : template.maxCount);
- const count = minC + Math.floor(Math.random() * (maxC - minC + 1));
+ const minC = (isCross && !template.fixedCount) ? 1 : template.minCount;
+ const maxC = template.single ? 1 : (template.fixedCount ? template.maxCount : (_wild9 ? 9 : (isCross ? 3 : template.maxCount)));
+ const count = template.single ? 1 : minC + Math.floor(Math.random() * (maxC - minC + 1));
  const enemies = Array.from({length: count}, () => ({
   name: template.name,
   mr: template.mr,
@@ -51622,6 +51825,51 @@ function pickTravelEnemy(){
  }));
  const _d = (travelState && travelState._wildOff && template.desc) ? wildCleanText(template.desc) : template.desc;
  return { ...template, desc:_d, count, enemies };
+}
+
+// ── 伝説級のレッドドラゴン（NPC型・迷宮外の成竜）──
+// アッシュヴェイル東の火山地帯の火口付近に棲む、このゲームで最上級の強さの敵。
+// 能力値は全て160〜460、レベル30、極めて強固な鱗で防御点50（魔法使い型なので防護は2倍にならない）。
+// 武器は爪（20D6）。攻撃魔法は全て使用可（毎ターンDRAGON_CAST_CHANCEの確率で1回唱える。唱えた回は爪の代わりに魔法の値が近接の攻撃になる）。
+// さらに毎ターン16%の確率で炎のブレス：Detonateと同じ値（レベル数のダイス＋個人修正）を、その回の攻撃に「追加」する（直接攻撃も行う）。
+const LEGENDARY_DRAGON_NAME = '伝説級のレッドドラゴン';
+const DRAGON_CAST_CHANCE = 0.30;
+const DRAGON_BREATH_CHANCE = 0.16;
+const DRAGON_BREATH_FLAVOR = [
+  '{d}が大きく息を吸い込んだ。喉の奥で赤い光がふくれ上がり、次の瞬間、炎が奔流となって吐き出された！',
+  '{d}の顎が裂けるように開いた。熱波が先に届き、遅れて、視界のすべてが炎に塗りつぶされた！',
+  '{d}が首をもたげ、低く唸った。鱗の隙間から火の粉が噴き、灼熱のブレスが辺りを薙ぎ払う！',
+];
+function generateLegendaryRedDragon(){
+ const r = ()=> 160 + Math.floor(Math.random()*301);   // 160〜460
+ const npc = generateNPC(30);
+ const all = [].concat(SPELLS_L1, SPELLS_L2, SPELLS_L3, SPELLS_L4, SPELLS_L5, SPELLS_L6, SPELLS_L7);
+ const spells = ['ttyf','blastingPower','freezePleeze','turnToStone','atomization']
+  .map(fn=>all.find(sp=>sp.fn===fn)).filter(Boolean).map(sp=>({...sp}));
+ Object.assign(npc, {
+  name: LEGENDARY_DRAGON_NAME, bountyTitle: LEGENDARY_DRAGON_NAME, race: '', type: 'wizard', level: 30,
+  st: r(), iq: r(), lk: r(), dex: r(), chr: r(), spd: r(),
+  equippedWeapons: [{name:'爪', dice:20, adds:0}], invWeapons: [],
+  equippedArmors: [{name:'極めて強固な鱗', hits:50, isShield:false}], invArmors: [],
+  equippedRanged: null, arrows: 0,
+  spells, castChance: DRAGON_CAST_CHANCE, breathChance: DRAGON_BREATH_CHANCE, noSubLabel: true,
+ });
+ npc.con = r(); npc.maxCon = npc.con; npc.curCon = npc.con;
+ return npc;
+}
+// 伝説級のレッドドラゴンとの戦闘を始める。win省略時は現在のノードへ戻る。
+function startLegendaryDragonCombat(opts){
+ opts = opts || {};
+ startCombatNPC({
+  enemies: [generateLegendaryRedDragon()],
+  canFlee: opts.canFlee !== false,
+  win: opts.win || null, lose: opts.lose || 'DEAD', onWin: opts.onWin || null,
+  autoTreasure: true,
+ });
+}
+function dbgLegendaryDragon(){
+ drawScene('combat');
+ startLegendaryDragonCombat();
 }
 
 // ── マレア地方専用の道中モンスター ──
@@ -51660,6 +51908,7 @@ function _startMareaCombat(enemy, ts){
   startCombatNPC({
    enemies: enemy.npcs,
    canFlee: true,
+   autoTreasure: !!enemy.autoTreasure,
    win: '__noop__',
    lose: 'DEAD',
    onWin: ()=>{
@@ -53782,6 +54031,19 @@ function travelTick(){
     return;
    }
    const enemy = pickTravelEnemy();
+   if(enemy.dragon){   // 伝説級のレッドドラゴン（火口のまわり）
+    travelLog(`<span style="color:#e0a070"> ${ts.daysDone}日目：${enemy.desc}</span>`);
+    const choices = document.getElementById('choices');
+    if(choices){
+     choices.innerHTML = '';
+     const fightBtn = document.createElement('button');
+     fightBtn.className = 'choice-btn';
+     fightBtn.textContent = ` 迎え撃つ`;
+     fightBtn.onclick = ()=>{ choices.innerHTML=''; _startMareaCombat({kind:'npc', name:enemy.name, npcs:[generateLegendaryRedDragon()], autoTreasure:true}, ts); };
+     choices.appendChild(fightBtn);
+    }
+    return;
+   }
    const countTxt = enemy.count > 1 ? `（${enemy.count}体）` : '';
    const canTalk = enemy.isHuman || (enemy.language && (PC.languages||['共通語']).includes(enemy.language));
    // チュートリアル中は「道を塞いで金品を要求する」交渉イベントを発生させない（そのまま素通りする）
@@ -55964,7 +56226,7 @@ function startGame(){
  PC.maxCon=PC.con;PC.maxSt=PC.st;
  PC.gold=startGold||Nd6(3)*10;
  PC.ap=0;PC.level=1;
- PC.invWeapons=[];PC.invArmors=[];PC.invBoots=false;PC.invBootsName=null;PC._spareFootwear={};PC._spareWear={};PC._mule=null;PC._porter=null;PC.invEquip=[];PC.invSpecialties=[];
+ delete PC._jewelStock;PC.invWeapons=[];PC.invArmors=[];PC.invBoots=false;PC.invBootsName=null;PC._spareFootwear={};PC._spareWear={};PC._mule=null;PC._porter=null;PC.invEquip=[];PC.invSpecialties=[];
  PC.equippedWeapons=[];PC.equippedArmors=[];PC.equippedBoots=false;PC.equippedClothing=false;
  PC._torchStock=0; PC._torchTurns=0;
  PC.quests=[]; PC.party=[];
@@ -56412,7 +56674,7 @@ function wearSpareFootwearUI(name, who){
  const t = _footwearActor(who); if(!t) return;
  const was = t.invBoots;
  if(!wearSpareFootwear(name, t)) return;
- checkWeightPenalty(t); updateHUD(); renderStatusPanel();
+ checkWeightPenalty(t); updateHUD(); if(t === PC) renderStatusPanel(); else renderPartyTab();
  const who_ = t === PC ? '' : `${t.name}：`;
  showSaveToast(was ? ` ${who_}予備の${name}に履き替えた` : ` ${who_}予備の${name}を履いた`);
 }
@@ -56423,7 +56685,7 @@ function sellSpareFootwear(name, who){
  if(!_sellConfirm(`予備の${name}を売りますか？（${sellPriceLabel(def?def.cost:0)}）`)) return;
  removeSpareFootwear(t, name);
  if(def) gainPriceCP(sellPriceCP(def.cost), t);
- updateHUD(); checkWeightPenalty(t); renderStatusPanel();
+ updateHUD(); checkWeightPenalty(t); if(t === PC) renderStatusPanel(); else renderPartyTab();
  if(typeof renderIngameShop === 'function' && isShopOpen()) renderIngameShop();
  showSaveToast(` ${t === PC ? '' : t.name+'：'}予備の${name}を売った（${sellPriceLabel(def?def.cost:0)}）`);
 }
@@ -56750,13 +57012,37 @@ function promptFootwearSwap(ts){
 
 // ── JEWEL SHOP ──────────────────────────────────────────────────
 // 各町の店頭在庫（5品）：showIngameShop時に生成、町IDをキーに保持
-let _jewelStock = {}; // { townId: [{name, desc, priceGP},...] }
-
+// 在庫は PC._jewelStock = { 店のキー: {day:作った日, items:[{name, desc, priceGP},...]} } に持ち、セーブされる。
+// 作ってから JEWEL_STOCK_DAYS 日が過ぎたら入れ替わる。再読み込みしても引き直せない。
+const JEWEL_STOCK_DAYS = 7;
+// 店のキー：町は町ID。旅商人・荒野の住人は出会うたびに新しい在庫（出会いごとの種で区別）。領地の店・集落の店はそれぞれ別の在庫
+function _jewelKey(tid){
+ if(tid !== '__merchant__') return tid;
+ if(window._fiefShopFiefId) return 'fief:' + window._fiefShopFiefId + ':' + (window._fiefShopFacility || 'market');
+ if(/^SETTLE_/.test(currentNodeId||'') && PC._curSettle) return 'settle:' + PC._curSettle.name;
+ if(window._wildTradeBack){
+  const f = window._wildTradeBack;
+  if(!f._jewelSeed) f._jewelSeed = Math.random().toString(36).slice(2, 8);
+  return 'enc:' + f._jewelSeed;
+ }
+ if(typeof travelState !== 'undefined' && travelState){
+  if(!travelState._jewelSeed) travelState._jewelSeed = Math.random().toString(36).slice(2, 8);
+  return 'enc:' + travelState._jewelSeed;
+ }
+ return '__merchant__';
+}
+function _jewelStore(){
+ PC._jewelStock = PC._jewelStock || {};
+ const now = GAME_TIME.totalDays;
+ Object.keys(PC._jewelStock).forEach(k=>{ const e = PC._jewelStock[k]; if(!e || !Array.isArray(e.items) || now - e.day >= JEWEL_STOCK_DAYS || now < e.day) delete PC._jewelStock[k]; });
+ return PC._jewelStock;
+}
 function generateJewelStock(townId){
- if(_jewelStock[townId]) return _jewelStock[townId];
+ const st = _jewelStore(), key = _jewelKey(townId);
+ if(st[key]) return st[key].items;
  const stock = [];
  for(let i=0;i<5;i++) stock.push(generateShopJewel());
- _jewelStock[townId] = stock;
+ st[key] = { day: GAME_TIME.totalDays, items: stock };
  return stock;
 }
 
@@ -56795,7 +57081,8 @@ function generateShopJewel(){
 }
 
 function igsBuyJewel(townId, idx){
- const stock = _jewelStock[townId];
+ const _jse = _jewelStore()[_jewelKey(townId)];
+ const stock = _jse && _jse.items;
  if(!stock || !stock[idx]) return;
  const it = stock[idx];
  const _sa = _shopActor || PC; // 入店している本人の金で買い、本人の持ち物にする（仲間も宝飾品を持てる）
@@ -56854,7 +57141,7 @@ function showIngameShop(townId){
  // キャラ選択画面を表示（元の内容は退避しておき、選択後に復元する＝旅ログ消失防止）
  const story = document.getElementById('story');
  window._shopSelectPrevStoryHtml = story ? story.innerHTML : null;
- if(story) story.innerHTML = ' 武器屋・装備屋<br><br><span style="color:#d0c8b8">誰が入店しますか？</span>';
+ if(story) story.innerHTML = (window._fiefShopFacility === 'market' && window._fiefShopFiefId ? ' 雑貨屋' : ' 武器屋・装備屋') + '<br><br><span style="color:#d0c8b8">誰が入店しますか？</span>';
  const choices = members.map(m => ({
   label: m === PC
    ? `${m.name}（PC） [${m.gold||0}GP ${m.sp||0}SP ${m.cp||0}CP]`
@@ -57279,7 +57566,17 @@ function sellTorches(){
 let _igsTab = 'weapon';
 let _igsTownId = null;
 
+// 領地の施設の店：市場の装備屋は武器・防具を売らない／鍛冶屋は武器・防具だけを売る（売却タブはどちらも残す）。それ以外の店は制限なし
+function _igsAllowedTabs(){
+ if(_igsTownId !== '__merchant__' || !window._fiefShopFiefId) return null;
+ if(window._fiefShopFacility === 'smithy') return ['weapon','armor','sell'];
+ if(window._fiefShopFacility === 'market') return ['goods','specialty','exchange','jewel','sell'];
+ return null;
+}
 function igsSetTab(tab){
+ const _allowed = _igsAllowedTabs();
+ if(_allowed && !_allowed.includes(tab)) tab = _allowed[0];
+ document.querySelectorAll('.igs-tab').forEach(btn=>{ btn.style.display = (!_allowed || _allowed.includes(btn.dataset.tab)) ? '' : 'none'; });
  _igsTab = tab;
  if(tab !== 'sell') _igsBulk = false;
  // タブボタンのスタイル更新
@@ -58809,7 +59106,7 @@ function renderNPCDetail(el, n, idx){
  const _nWtColor = _nWtOver ? 'var(--red)' : _nWtCur > _nWtMax * 0.8 ? 'var(--ora)' : 'var(--grn)';
  const npcWtHtml = `<div style="background:var(--panel);border:1px solid var(--panel2);border-radius:3px;padding:6px 8px;margin-bottom:12px"><div style="font-size:calc(var(--font-sm) - 1px);color:#c8b8a0;margin-bottom:3px">所持重量</div><div style="font-size:calc(var(--font-sm) + 1px);color:${_nWtColor}">${_nWtCur} / ${_nWtMax} wu</div>${_nWtOver ? `<div style="font-size:calc(var(--font-sm) - 2px);margin-top:3px;color:#e0d0d0">過積載！一行の徒歩の移動日数が2倍になる</div>` : ''}</div>`;
  // 衣服・履物：持っていれば着ている（履いている）扱い。「外す」を押すと持ったまま身に着けない状態になる
- const _wearRow = (has, name, onLabel, kind, off) => `<div style="background:${has&&!off?'var(--info-bg)':'var(--panel)'};border:1px solid ${has&&!off?'#004444':'var(--deep)'};border-radius:3px;padding:8px;margin-bottom:5px;display:flex;justify-content:space-between;align-items:center"><div style="font-size:var(--font-sm);color:${has&&!off?'#ece8e0':'#c8b8a0'}">${has ? name + (off ? ' [外している]' : ' [' + onLabel + ']') + (itemWt(name)!=null ? wtLbl(itemWt(name)) : '') : name + '：なし'}</div>${has ? `<div style="display:flex;gap:4px"><button onclick="npcToggleWear(${idx},'${kind}')" style="${off?'background:#0e1006;border:1px solid var(--rust);color:var(--nature2)':'background:#1a1a1a;border:1px solid #484848;color:#e0d8c8'};font-family:system-ui,sans-serif;font-size:calc(var(--font-sm) - 3px);padding:4px 8px;cursor:pointer;border-radius:2px">${off ? (kind==='boots'?'履く':'着る') : '外す'}</button>${discBtn(kind, idx)}</div>` : ''}</div>`;
+ const _wearRow = (has, name, onLabel, kind, off) => `<div style="background:${has&&!off?'var(--info-bg)':'var(--panel)'};border:1px solid ${has&&!off?'#004444':'var(--deep)'};border-radius:3px;padding:8px;margin-bottom:5px;display:flex;justify-content:space-between;align-items:center"><div style="font-size:var(--font-sm);color:${has&&!off?'#ece8e0':'#c8b8a0'}">${has ? name + (off ? ' [外している]' : ' [' + onLabel + ']') + (itemWt(name)!=null ? wtLbl(wearWt(name, itemWt(name), n)) : '') : name + '：なし'}</div>${has ? `<div style="display:flex;gap:4px"><button onclick="npcToggleWear(${idx},'${kind}')" style="${off?'background:#0e1006;border:1px solid var(--rust);color:var(--nature2)':'background:#1a1a1a;border:1px solid #484848;color:#e0d8c8'};font-family:system-ui,sans-serif;font-size:calc(var(--font-sm) - 3px);padding:4px 8px;cursor:pointer;border-radius:2px">${off ? (kind==='boots'?'履く':'着る') : '外す'}</button>${discBtn(kind, idx)}</div>` : ''}</div>`;
  const npcWearHtml = _wearRow(!!(n.invClothing || n.equippedClothing), n.invClothingName || '防寒着と荷物袋', '着用中', 'clothing', !!n._clothingOff)
   + _wearRow(!!(n.invBoots || n.equippedBoots), n.invBootsName || '履物', '履いている', 'boots', !!n._bootsOff)
   + FOOTWEAR_NAMES.map(fn=>{
@@ -58819,7 +59116,7 @@ function renderNPCDetail(el, n, idx){
    const _b = 'style="font-size:calc(var(--font-sm) - 3px);padding:4px 8px;background:#10140a;border:1px solid #3a4a20;color:#c0d0a0;font-family:system-ui,sans-serif;cursor:pointer;border-radius:2px"';
    const wearB = `<button onclick="wearSpareFootwearUI('${fn}',${idx})" ${_b}>${n.invBoots?'履き替える':'履く'}</button>`;
    const sellB = isShopOpen() && sDef ? `<button onclick="sellSpareFootwear('${fn}',${idx})" ${_b}>売 ${sellPriceLabel(sDef.cost)}</button>` : '';
-   return `<div style="background:var(--panel);border:1px solid var(--deep);border-radius:3px;padding:8px;margin-bottom:5px;display:flex;justify-content:space-between;align-items:center"><div style="font-size:var(--font-sm);color:var(--dim)"> 予備の${fn} ×${cnt}</div><div style="display:flex;gap:4px">${wearB}${sellB}${discBtn('spare',idx,FOOTWEAR_NAMES.indexOf(fn))}</div></div>`;
+   return `<div style="background:var(--panel);border:1px solid var(--deep);border-radius:3px;padding:8px;margin-bottom:5px;display:flex;justify-content:space-between;align-items:center"><div><div style="font-size:var(--font-sm);color:var(--dim)"> 予備の${fn} ×${cnt}</div>${sDef?`<div style="font-size:calc(var(--font-sm) - 2px);color:#c8b8a0">${wtLbl(wearWt(sDef.name, sDef.weight, n)*cnt).replace('　','')}</div>`:''}</div><div style="display:flex;gap:4px">${wearB}${sellB}${discBtn('spare',idx,FOOTWEAR_NAMES.indexOf(fn))}</div></div>`;
   }).join('');
  const coldHtml = n._cold > 0 ? `<div style="font-size:calc(var(--font-sm) - 1px);color:#e0b0a0;margin-bottom:8px">風邪を引いている（強さ・体力 ${coldPenaltyText(n)}／宿屋で1〜2泊すれば治る）</div>` : '';
  const trustHtml = coldHtml + '<div style="background:var(--panel);border:1px solid var(--panel2);border-radius:3px;padding:8px;margin-bottom:12px">'
@@ -61200,6 +61497,8 @@ function startAsNPC(npcIdx){
  // 前PCの_フラグ類をクリア（世界状態はworldStateから引き継ぐ）
  const keepFlags = new Set(['_startTown','_npcId','_fiefCharters','_lineageId']);
  Object.keys(PC).filter(k=>k.startsWith('_') && !keepFlags.has(k)).forEach(k=>{ delete PC[k]; });
+ // 後継NPCが持っていた予備の履き物と、履いている靴の摩耗は、本人のものとして引き継ぐ（前の主人公の分は上で消えている）
+ ['_spareFootwear','_spareWear','_bootsWearDays','_bootsBreakThreshold'].forEach(k=>{ if(npc[k] !== undefined) PC[k] = JSON.parse(JSON.stringify(npc[k])); });
  // 年齢・誕生日を、後継NPC自身のデータから算出し直す
  // （NPCのbirthDayは起点からの経過日数、PCのbirthDay/Month/Yearは暦の年月日で意味が異なるため、
  //   Object.assignで混同されないよう、旧PCの暦データを使わず必ずここで作り直す）
@@ -62231,7 +62530,11 @@ function scrollToTop(){
  '#spell-list .spell-btn:not([disabled])',
  ].join(',');
  return Array.from(document.querySelectorAll(sel))
- .filter(b => b.offsetParent !== null); // 実際に表示されているもの
+ .filter(b => b.offsetParent !== null) // 実際に表示されているもの
+ // 縦並び設定で先頭に表示される「スキップ」（CSSのorder:-1）は、数字キーでも1番にする
+ .map((b, i) => ({ b, i, o: parseInt(getComputedStyle(b).order, 10) || 0 }))
+ .sort((x, y) => (x.o - y.o) || (x.i - y.i))
+ .map(x => x.b);
  }
 
  // スクロールエリア
@@ -63048,7 +63351,7 @@ function _startMagicPhaseNPC(){
   }
  });
  (cbtState.enemies||[]).forEach(e=>{
-  if(e.curCon>0 && e.type==='wizard' && !e._shapeshifted && !(e._sleepTurns>0)){
+  if(e.curCon>0 && e.type==='wizard' && !e._shapeshifted && !(e._sleepTurns>0) && (e.castChance==null || Math.random()<e.castChance)){
    casters.push({ kind:'enemy', actor:e, spd:e.spd||0 });
   }
  });
@@ -63264,13 +63567,15 @@ function _enemyCastTtyfNPC(enemy, onDone){
  if(enemy._dyingCast) cl.innerHTML += `<span style="color:#e0d8c8"> 倒れる間際、${enemy.name}が最後の力で魔法を放った！</span><br>`;
  const spDisplayName = {ttyf:'Magic Bolt', blastingPower:'Detonate', freezePleeze:'Ice Bind', turnToStone:'Turn to Stone', atomization:'Atomization'}[picked.fn] || picked.name;
 
- // Detonate/Ice Bind：詠唱者のレベル数を攻撃ダイスとして近接判定の合計に上乗せするだけ（防護値無視の直接ダメージなし・PC側の回避判定も不要）
+ // Detonate/Ice Bind：詠唱者のレベル数のダイス＋個人修正を、この回の近接判定の合計として使う（主人公・仲間と同じ。防護値無視の直接ダメージなし・PC側の回避判定も不要）
  if(picked.fn === 'blastingPower' || picked.fn === 'freezePleeze'){
-  const dmg = Nd6(npcLv);
+  // 主人公・仲間と同じ扱い：レベル数のダイス＋個人修正（強さ・運・器用さ。マイナスは含めない）が、この回の近接の攻撃になる（武器の攻撃はこの回は行わない）
+  const _detAdds = Math.max(0, calcAdds(enemy));
+  const dmg = Nd6(npcLv) + _detAdds;
   enemy._castDetonateThisRound = true;
   enemy._detonateHitThisRound = dmg;
   const flavorKey = picked.fn==='blastingPower' ? 'detonate_cast' : 'icebind_cast';
-  cl.innerHTML += `<span style="color:#e0d8c8"> ${_spellFlavor(flavorKey, {caster:enemy.name})}（${npcLv}D6=${dmg}を近接判定に上乗せ）</span><br>`;
+  cl.innerHTML += `<span style="color:#e0d8c8"> ${_spellFlavor(flavorKey, {caster:enemy.name})}（${npcLv}D6${_detAdds>0?'+'+_detAdds:''}=${dmg}を近接判定に上乗せ）</span><br>`;
   onDone();
   return;
  }
@@ -64112,6 +64417,27 @@ function _rangedPhaseStepNPC(){
 
  if(!entry || cbtState.enemies.every(e=>e.curCon<=0)){
   document.getElementById('npc-action-panel').style.display = 'none';
+  if(cbtState.barricade && !cbtState._barricadeCrossed && cbtState.enemies.some(e=>e.curCon>0)){
+   // 最初の1ターンはバリケードを越えるだけで、PCも敵も近接攻撃はできない
+   cbtState._barricadeCrossed = true;
+   const panel = document.getElementById('npc-action-panel');
+   const title = document.getElementById('npc-action-title');
+   const btns  = document.getElementById('npc-action-btns');
+   panel.style.display = '';
+   title.innerHTML = `<span style="font-size:var(--font-sm);color:#f0ece0"> ${PC.name}:</span>`;
+   btns.innerHTML = '';
+   const bt = document.createElement('button');
+   bt.className = 'choice-btn';
+   bt.textContent = ' バリケードを乗り越える';
+   bt.onclick = ()=>{
+    panel.style.display = 'none';
+    cbtState.turn++;
+    document.getElementById('clog').innerHTML += `<span style="color:#e0d8c8"> バリケードを乗り越えた。近接の間合いに入った——</span><br>`;
+    _startNewRound();
+   };
+   btns.appendChild(bt);
+   return;
+  }
   _showPCActionChoices();
   return;
  }
@@ -64597,6 +64923,7 @@ function startCombatNPC(en){
   // trueなら勝利時にNPC型の合計戦力（st+lk+dex）を基準に標準の宝物生成表で宝を自動生成する
   // （MR型は既存のstartCombat勝利処理で自動生成されるため、NPC型のみ個別にオプトインする）
   autoTreasure: en.autoTreasure || false,
+  barricade: en.barricade || false,   // trueなら最初の1ターンはバリケードを越えるため最初の1ターンは近接不可（PC・敵とも）。魔法・遠距離の撃ち合いのあと、バリケードを乗り越えて通常戦闘へ（敵の射撃は1回だけ）
   turn:   0,
   vorpalActive:      false,
   whammyActive:      false,
@@ -64653,7 +64980,7 @@ function updateCombatUINPC(){
   const hpLabel = cs.turn>=1 ? `体力 ${Math.max(0,e.curCon)}/${e.maxCon}` : `体力 ?`;
   const typeJa  = {warrior:'戦士',rogue:'盗賊',wizard:'魔法使い'}[e.type]||'';
   const raceJa  = e.race ? ({human:'人間',elf:'エルフ',dwarf:'ドワーフ',halfling:'ハーフリング',fairy:'フェアリー',leprechaun:'レプラコーン',troll:'トロール',ogre:'オーガ',orc:'オーク',goblin:'ゴブリン'}[e.race]||e.race) : '';
-  const subLabel = [raceJa, typeJa].filter(Boolean).join('・');
+  const subLabel = e.noSubLabel ? '' : [raceJa, typeJa].filter(Boolean).join('・');
   const w = e.equippedWeapons?.[0];
   const wLabel = w ? w.name : '素手';
   return `<div style="margin-top:4px">
@@ -64830,6 +65157,16 @@ function resolveRoundNPC(pRoll, npcActions){
   return {enemy:e, roll:rv.total, dice:rv.dice, ttyf:0};
  });
  if(cs.sleeping>0) cs.sleeping--;
+ // 炎のブレス（breathChanceを持つ敵のみ）：その回に行動した敵が、確率でDetonateと同じ値（レベル数のダイス＋個人修正）を攻撃に追加する
+ eRolls.forEach(rr=>{
+  const be = rr.enemy;
+  if(!be.breathChance || be.curCon<=0 || !(rr.roll>0) || Math.random()>=be.breathChance) return;
+  const bAdds = Math.max(0, calcAdds(be));
+  const bDmg = Nd6(be.level||1) + bAdds;
+  rr.roll += bDmg;
+  const fl = DRAGON_BREATH_FLAVOR[Math.floor(Math.random()*DRAGON_BREATH_FLAVOR.length)].replace('{d}', be.name);
+  cl.innerHTML += `<span style="color:#e8a070"> ${fl}（${be.level||1}D6${bAdds>0?'+'+bAdds:''}=${bDmg}を攻撃に追加）</span><br>`;
+ });
  cs.enemies.forEach(e=>{ if(e._sleepTurns>0) e._sleepTurns--; });
  const eRawRoll = eRolls.reduce((s,r)=>s+r.roll, 0);
  const eTotalRoll = easyEnemyHits(eRawRoll);
@@ -67029,6 +67366,26 @@ function castSpell(spell,ctx){
 // 新しいバージョンを出す際は配列の先頭に追加していく（新しい順）
 // 各エントリは items（フラットな箇条書き）か sections（見出し付きグループ）のどちらかを持つ
 const CHANGELOG = [
+ { version:'ver.2026112901', sections:[
+  { heading:'新規実装項目', items:[
+   '領地の酒場で客と話し、話術に成功すると、領民の信頼度が上がる。',
+   '領地の広場に「領民と話す」、開拓地の広場に「住民と話す」を追加した。',
+   '2つの地方に通じる町から荒野へ出るとき、どちらの方面へ出るかを選べるようにした。',
+  ]},
+  { heading:'調整', items:[
+   '領地の市場の装備屋を「雑貨屋」に改め、武器と防具の販売をやめた。鍛錬も扱わない。',
+   '領地の鍛冶屋の店は、武器と防具のみを売るようにした。',
+   '鍛冶屋の注文は、店頭に並ばない武器だけを選べるようにした。',
+   '通りすがりの商人や、領地・開拓地の店の宝飾品の品ぞろえが、時間とともに入れ替わるようにした。商人は出会うたびに、店は7日ごとに入れ替わる。',
+   '拠点の「留守番の管理」と「留守番を置く」の画面に、留守番の人数と上限を表示した。',
+   '拠点の帰宅イベント（徴税官など）は、外から帰ってきたときだけ発生するようにした。荷物の出し入れや宿泊、施設から主画面に戻るときは行わない。',
+  ]},
+  { heading:'不具合修正', items:[
+   '荒野から街道に入って次の町で旅に出ると、前の町に戻される不具合を修正した。',
+   '仲間の履いている靴の重さが、種族の大きさに合わせて表示されない不具合を修正した。',
+   '仲間を後継者にしたとき、予備の履物と履き古した日数が引き継がれない不具合を修正した。',
+  ]},
+ ]},
  { version:'ver.2026112701', sections:[
   { heading:'新規実装項目', items:[
    '荒野での地図機能を追加。',
@@ -82215,6 +82572,7 @@ const NERGOL_SURF = {
  surf4:{ node:'NERGOL_SURF4', label:' 塚の斜面に口を開けた階段を下りる', place:'斜面の階段' },
  surf5:{ node:'NERGOL_SURF5', label:' 塚の裾野に崩れかけた階段を見つけて下りる', place:'裾野の階段' },
  surfV:{ node:'NERGOL_SURFV', label:' 塚の窪みに隠れた石段を下りる', place:'窪みの階段' },
+ doorC:{ node:'NERGOL_SURF_B3C', label:' 岩陰に隠れた扉を開けて入る', place:'岩陰の扉' },
 };
 function nergolEnterSurf(k){
  hideTravelImage();
@@ -82664,9 +83022,12 @@ function nergolPayPrisoners(){
  showSaveToast(`${list.map(x=>x.name).join('、')}を解放した！謝礼として${total}GPを受け取った`);
  PC._nergolPrisonersFreed = [];
 }
-function _nergolLairOf(nid){ return NERGOL_B2C_AREAS[nid] ? PC._nergolB2c : NERGOL_B2B_AREAS[nid] ? PC._nergolB2b : NERGOL_B2_AREAS[nid] ? PC._nergolB2 : NERGOL_ROOM_AREAS3[nid] ? PC._nergolDungeon3 : NERGOL_ROOM_AREAS5[nid] ? PC._nergolDungeon5 : NERGOL_ROOM_AREAS4[nid] ? PC._nergolDungeon4 : NERGOL_ROOM_AREAS2[nid] ? PC._nergolDungeon2 : PC._nergolDungeon; }
-function _nergolKeyOf(nid){ return NERGOL_B2C_AREAS[nid] ? 'nergolb2c' : NERGOL_B2B_AREAS[nid] ? 'nergolb2b' : NERGOL_B2_AREAS[nid] ? 'nergolb2' : NERGOL_ROOM_AREAS3[nid] ? 'nergol3' : NERGOL_ROOM_AREAS5[nid] ? 'nergol5' : NERGOL_ROOM_AREAS4[nid] ? 'nergol4' : NERGOL_ROOM_AREAS2[nid] ? 'nergol2' : 'nergol'; }
+function _nergolLairOf(nid){ return NERGOL_B3C_AREAS[nid] ? PC._nergolB3c : NERGOL_B3B_AREAS[nid] ? PC._nergolB3b : NERGOL_B3_AREAS[nid] ? PC._nergolB3 : NERGOL_B2C_AREAS[nid] ? PC._nergolB2c : NERGOL_B2B_AREAS[nid] ? PC._nergolB2b : NERGOL_B2_AREAS[nid] ? PC._nergolB2 : NERGOL_ROOM_AREAS3[nid] ? PC._nergolDungeon3 : NERGOL_ROOM_AREAS5[nid] ? PC._nergolDungeon5 : NERGOL_ROOM_AREAS4[nid] ? PC._nergolDungeon4 : NERGOL_ROOM_AREAS2[nid] ? PC._nergolDungeon2 : PC._nergolDungeon; }
+function _nergolKeyOf(nid){ return NERGOL_B3C_AREAS[nid] ? 'nergolb3c' : NERGOL_B3B_AREAS[nid] ? 'nergolb3b' : NERGOL_B3_AREAS[nid] ? 'nergolb3' : NERGOL_B2C_AREAS[nid] ? 'nergolb2c' : NERGOL_B2B_AREAS[nid] ? 'nergolb2b' : NERGOL_B2_AREAS[nid] ? 'nergolb2' : NERGOL_ROOM_AREAS3[nid] ? 'nergol3' : NERGOL_ROOM_AREAS5[nid] ? 'nergol5' : NERGOL_ROOM_AREAS4[nid] ? 'nergol4' : NERGOL_ROOM_AREAS2[nid] ? 'nergol2' : 'nergol'; }
 function checkNergolRespawn(){
+ checkNergolB3cRespawn();
+ checkNergolB3bRespawn();
+ checkNergolB3Respawn();
  checkNergolB2Respawn();
  checkNergolB2bRespawn();
  checkNergolB2cRespawn();
@@ -83253,7 +83614,7 @@ function _nergolB2MakeNode(key, d){
    const out = [];
    d.e.forEach(([label, dest])=>{
     if(dest === '@B1') out.push({label, fn:()=>go('NERGOL_B1_PASSAGE_8')});
-    else if(dest === '@B3') out.push({label, fn:()=>{ PC._nergolB3Back = nid; go('NERGOL_B3_STUB'); }});
+    else if(dest === '@B3') out.push({label, fn:()=>go('NERGOL_B3_PASSAGE_1')});
     else if(dest.startsWith('~')){
      const [sk, to] = dest.slice(1).split(':');   // 隠し扉の裏側：反対側から通ったことがあるときだけ出る
      if(_nergolSecretKnown(sk)) out.push({label, fn:()=>go('NERGOL_B2_' + to)});
@@ -83280,6 +83641,519 @@ function _nergolB2MakeNode(key, d){
  Object.keys(nodes).forEach(id=>DUNGEON_NODES.add(id));
 })();
 
+
+// ══════════════════════════════════════════
+// ネルゴルークの墳墓 地下3階（ゾーンI：騎士くずれの山賊の区画）
+// 地下2階ゾーンIの部屋Hの南東の階段から、通路1の北端へ下りる。水路3は、ほかのゾーンへ通じる予定（未作成）
+// ══════════════════════════════════════════
+const NERGOL_B3_HEAD = `<span style="color:#f0ece0">${NERGOL_NAME} 地下3階</span><br><br>`;
+// エリア番号：1＝騎士くずれの山賊（部屋A・B・C）、2＝重装騎士／戦場呪術師との組み合わせ、3＝歴戦の騎士との組み合わせ
+const NERGOL_B3_AREAS = {
+ NERGOL_B3_ROOM_A:1, NERGOL_B3_ROOM_B:1, NERGOL_B3_ROOM_C:1,
+ NERGOL_B3_ROOM_D:2, NERGOL_B3_ROOM_E:2,
+ NERGOL_B3_ROOM_F:3, NERGOL_B3_ROOM_G:3,
+};
+// kind: 'bandit'（騎士くずれの山賊 LV7）|'heavy'（重装騎士 LV10）|'veteran'（歴戦の騎士 LV13）|'caster'（戦場呪術師 LV10）
+function generateNergolB3Foe(kind){
+ if(kind === 'bandit') return generateNergolB2Bandit('knight');
+ if(kind === 'heavy'){
+  const npc = _nb2MakeWarrior(generateNPC(10), '重装騎士');
+  _nb2Wear(npc, [_NB2_PLATE, _NB2_SHIELD]);
+  return npc;
+ }
+ if(kind === 'veteran'){
+  const npc = _nb2MakeWarrior(generateNPC(13), '歴戦の騎士');
+  _nb2Wear(npc, [_NB2_PLATE, _NB2_SHIELD]);
+  return npc;
+ }
+ // 戦場呪術師：LV10の魔法使い。攻撃魔法はすべて使える
+ const npc = generateNPC(10);
+ npc.type = 'wizard'; npc.name = '戦場呪術師';
+ npc.invWeapons = []; npc.equippedWeapons = []; npc.equippedRanged = null; npc.arrows = 0;
+ npc.spells = _spellsUpToLevel(7);
+ _nb2Wear(npc, [{name:'スケイルアーマー', hits:8, stReq:7, isShield:false, weight:750}]);   // 戦場呪術師の防具は、盾なしのスケイルアーマー
+ return npc;
+}
+function _nb3Group(parts){ // parts: [[kind, min, max], ...]
+ return ()=>{ const out = []; parts.forEach(([k,mn,mx])=>{ const n = mn + Math.floor(Math.random()*(mx-mn+1)); for(let i=0;i<n;i++) out.push(generateNergolB3Foe(k)); }); return out; };
+}
+const NERGOL_B3_THEMES = {
+ nergolB3Knights: {
+  name: '騎士くずれの山賊団',
+  entryFlavor: '鎧の擦れる音と、油の臭いが、冷えた空気に混じっている。',
+  area1: [
+   { spawn: _nb3Group([['bandit',3,5]]) },
+  ],
+  area2: [
+   { spawn: _nb3Group([['bandit',3,5],['heavy',1,3]]) },
+   { spawn: _nb3Group([['bandit',3,5],['caster',1,3]]) },
+  ],
+  area3: [
+   { spawn: _nb3Group([['veteran',1,1],['heavy',3,5]]) },
+   { spawn: _nb3Group([['veteran',1,1],['caster',3,5]]) },
+  ],
+ },
+};
+function initNergolB3(){ _nergolInitZone('_nergolB3', NERGOL_B3_AREAS); }
+function checkNergolB3Respawn(){ _lairCheckRespawnGeneric('nergolb3', initNergolB3); }
+function defeatNergolB3Room(id){ _nergolDefeatZone('_nergolB3', NERGOL_B3_AREAS, id); }
+LAIR_DUNGEON_REG.nergolb3 = { fixedTheme:'nergolB3Knights', areaRates:NERGOL_AREA_RATES, stateProp:'_nergolB3', roomAreas:NERGOL_B3_AREAS, defeatFn:(id)=>defeatNergolB3Room(id), rescuedNamesProp:'_nergolRescuedNames', wanderFn:(area)=>null, wanderCombatFn:(m,r)=>startHruinWanderCombat(m,r) };
+
+const NERGOL_B3_DEFS = {
+ PASSAGE_1: { t:()=>'南北35mの通路。北端は、地下2階へ続く上りの階段になっている。南端は、扉で終わっている。西壁の北端から10mのところに扉があり、西壁の南端には、錆びた金属製の扉がある。',
+  e:[['↑ 北端の階段を上る（地下2階へ）','@B2'], ['↓ 南端の扉へ','ROOM_A'], ['← 西壁北寄りの扉へ','ROOM_C'], ['← 西壁南端の錆びた金属製の扉へ','ROOM_B']] },
+ ROOM_A: { t:()=>'南北15m、東西35mの部屋。北壁の東端に、扉がある。',
+  e:[['↑ 北壁東端の扉へ','PASSAGE_1']] },
+ ROOM_B: { t:()=>'南北15m、東西20mの部屋。東壁の南端に、錆びた金属製の扉がある。',
+  e:[['→ 東壁南端の錆びた金属製の扉へ','PASSAGE_1']] },
+ ROOM_C: { t:()=>'20m四方の部屋。北壁の西端から10mのところに扉、東壁の南端から10mのところに扉がある。',
+  e:[['↑ 北壁西寄りの扉へ','ROOM_D'], ['→ 東壁南寄りの扉へ','PASSAGE_1']] },
+ ROOM_D: { t:()=>'南北25m、東西20mの部屋。北壁の東端から10mのところに扉、南壁の西端から10mのところに扉、西壁の中央に扉がある。',
+  e:[['↑ 北壁東寄りの扉へ','PASSAGE_2'], ['↓ 南壁西寄りの扉へ','ROOM_C'], ['← 西壁中央の扉へ','ROOM_E']] },
+ PASSAGE_2: { t:()=>'南北10mの通路。北端は、水路へ続く5mほどの下りの階段になっている。南端は、扉で終わっている。',
+  e:[['↑ 北端の階段を下りる（水路へ）','CANAL_3'], ['↓ 南端の扉へ','ROOM_D']] },
+ CANAL_3: { t:()=>'幅15mの水路が、西から東へ流れている。水路の南側には、東西25mの岸壁通路があり、その東端の南側に、上りの階段がある。岸壁通路の中ほどからは、5mほどの桟橋が、水路に向かって延びている。水はゆったりと流れているが、深さはよくわからない。',
+  e:[['↑ 東端南側の階段を上る','PASSAGE_2']] },
+ ROOM_E: { t:()=>'20m四方の部屋。東壁の南端から10mのところに扉、西壁の北端から10mのところに扉がある。',
+  e:[['→ 東壁南寄りの扉へ','ROOM_D'], ['← 西壁北寄りの扉へ','PASSAGE_3']] },
+ PASSAGE_3: { t:()=>'東西15mの通路。東端は行き止まりで、東壁に扉がある。西端は、北へ折れ曲がっている。',
+  e:[['→ 東端の扉へ','ROOM_E'], ['← 西端から北へ','PASSAGE_4']] },
+ PASSAGE_4: { t:()=>'南北20mの通路。北端は、西へ折れ曲がっている。南端は、東へ折れ曲がっている。',
+  e:[['↑ 北端から西へ','PASSAGE_5'], ['↓ 南端から東へ','PASSAGE_3']] },
+ PASSAGE_5: { t:()=>'東西35mの通路。東端は、南へ折れ曲がっている。西端は、北へ折れ曲がっている。南壁の中央に、扉がある。',
+  e:[['→ 東端から南へ','PASSAGE_4'], ['← 西端から北へ','PASSAGE_6'], ['↓ 南壁中央の扉へ','ROOM_F']] },
+ PASSAGE_6: { t:()=>'南北10mの通路。北端は行き止まりで、北壁に扉がある。南端は、東へ折れ曲がっている。',
+  e:[['↑ 北端の扉へ','ROOM_G'], ['↓ 南端から東へ','PASSAGE_5']] },
+ ROOM_F: { t:()=>'15m四方の部屋。北壁の中央に、扉がある。',
+  e:[['↑ 北壁中央の扉へ','PASSAGE_5']] },
+ ROOM_G: { t:()=>'15m四方の部屋。南壁の中央に、扉がある。',
+  e:[['↓ 南壁中央の扉へ','PASSAGE_6']] },
+};
+function _nergolB3MakeNode(key, d){
+ const nid = 'NERGOL_B3_' + key;
+ const isRoom = !!NERGOL_B3_AREAS[nid];
+ return {
+  scene:'dungeon',
+  txt:()=>{ checkNergolB3Respawn(); return NERGOL_B3_HEAD + d.t() + (isRoom ? _lairRoomStatusTextGeneric('nergolb3', nid) : ''); },
+  choices:()=>{
+   initNergolB3();
+   const lair = PC._nergolB3;
+   if(isRoom && lair.themeId && !lair.nodeState[nid].defeated){
+    return [{label:_lairEncounterLabel(lair.nodeState[nid]), fn:()=>_lairStartEncounterGeneric('nergolb3', nid)}];
+   }
+   return d.e.map(([label, dest])=> dest === '@B2' ? {label, fn:()=>go('NERGOL_B2_ROOM_H')} : {label, fn:()=>go('NERGOL_B3_' + dest)});
+  },
+ };
+}
+(function(){
+ const nodes = {};
+ Object.keys(NERGOL_B3_DEFS).forEach(k=>{ nodes['NERGOL_B3_' + k] = _nergolB3MakeNode(k, NERGOL_B3_DEFS[k]); });
+ Object.assign(NODES, nodes);
+ Object.keys(nodes).forEach(id=>DUNGEON_NODES.add(id));
+})();
+
+// ══════════════════════════════════════════
+// ネルゴルークの墳墓 地下3階（ゾーンII）
+// 入口：地下2階ゾーンIIの通路2の北端の階段（部屋Aの北壁東端が上り階段）。水路2からは平底船でゾーンIの水路3へ行ける
+// エリア番号：1＝ハイゴブリンの憲兵隊／トロルレイダー、2＝ハイゴブリン／トロルレイダー／オーガ・ブルートの精鋭、3＝エルダー・トロール系
+// ══════════════════════════════════════════
+const NERGOL_B3B_AREAS = {
+ NERGOL_B3B_ROOM_A:1, NERGOL_B3B_ROOM_B:1, NERGOL_B3B_ROOM_C:1, NERGOL_B3B_ROOM_D:1, NERGOL_B3B_ROOM_F:1, NERGOL_B3B_ROOM_L:1, NERGOL_B3B_COL_1:1,
+ NERGOL_B3B_ROOM_E:2, NERGOL_B3B_ROOM_G:2, NERGOL_B3B_ROOM_H:2, NERGOL_B3B_ROOM_I:2, NERGOL_B3B_ROOM_K:2,
+ NERGOL_B3B_ROOM_J:3, NERGOL_B3B_ROOM_M:3, NERGOL_B3B_ROOM_N:3, NERGOL_B3B_ROOM_O:3, NERGOL_B3B_ROOM_P:3, NERGOL_B3B_ROOM_Q:3,
+};
+const NERGOL_B3B_FIXED = ['NERGOL_B3B_ROOM_A','NERGOL_B3B_ROOM_M','NERGOL_B3B_ROOM_Q'];   // 出現率に関わらず必ず敵がいる部屋
+const _NB3B_SCALE = {name:'スケイルアーマー', hits:8, stReq:7, isShield:false, weight:750};
+const _NB3B_GREATSWORD = {name:'グレートソード', dice:6, adds:0, twoHand:true, weight:170, stReq:21, dexReq:18};
+const _NB3B_WARBOW = {name:'戦弓', dice:5, adds:0, stReq:20, dexReq:16, weight:60, twoHand:true, isRanged:true, range:80};
+const _NB3B_CLEAVER = {name:'名匠の鉈', dice:2, adds:10, stReq:5, dexReq:8, weight:20, twoHand:false, _masterpiece:true};
+const _NB3B_STAFF = {name:'魔法使いの杖', dice:2, adds:0, stReq:2, dexReq:8, weight:30, twoHand:true, wizard:true, isWizardStaff:true};
+function _nb3bElite(species, lv, name){
+ const npc = generateEliteMonster(species, lv);
+ npc.name = name;
+ return npc;
+}
+function _nb3bWarrior(species, lv, name, weapon, ranged, armor){
+ const npc = _nb3bElite(species, lv, name);
+ npc.equippedWeapons = [{...weapon}];
+ npc.invWeapons = [];
+ if(ranged){ npc.equippedRanged = {...ranged}; npc.arrows = 10; } else { npc.equippedRanged = null; npc.arrows = 0; }
+ _nb2Wear(npc, [armor]);
+ return npc;
+}
+function _nb3bMage(species, lv, name, weapon, armor){
+ const npc = _nb3bElite(species, lv, name);
+ npc.type = 'wizard';
+ npc.equippedWeapons = [{...weapon}]; npc.invWeapons = [];
+ npc.equippedRanged = null; npc.arrows = 0;
+ npc.spells = _spellsUpToLevel(7);
+ _nb2Wear(npc, [armor]);
+ return npc;
+}
+function _nb3bRaiders(n){ return Array.from({length:n}, ()=>({name:'トロルレイダー', mr:300, armor:7})); }
+function _nb3bGendarme(){ return _nb3bWarrior('troll', 18, 'エルダー・トロールの憲兵', _NB3B_GREATSWORD, _NB3B_WARBOW, _NB3B_SCALE); }
+const NERGOL_B3B_THEMES = {
+ nergolB3bGarrison: {
+  name: '治安局の駐屯地',
+  entryFlavor: '',
+  area1: [
+   { spawn:()=> _nbNpcGroup(()=>_nbHighGoblin(7,10,'ハイゴブリンの憲兵'), _nbRand(2,7)) },
+   { spawn:()=> _nb3bRaiders(_nbRand(1,3)) },
+  ],
+  area2: [
+   { spawn:()=> _nbNpcGroup(()=>_nbHighGoblin(5,8,'ハイゴブリン'), _nbRand(5,8)) },
+   { spawn:()=> _nb3bRaiders(_nbRand(1,6)) },
+   { spawn:()=> _nbNpcGroup(()=>_nb3bElite('ogre',10,'オーガ・ブルートの精鋭'), _nbRand(3,8)) },
+  ],
+  area3: [
+   { spawn:()=> _nbNpcGroup(()=>_nb3bElite('troll',15,'エルダー・トロールの精鋭'), _nbRand(3,6)) },
+   { spawn:()=> _nbNpcGroup(_nb3bGendarme, _nbRand(1,6)) },
+   { spawn:()=> _nbNpcGroup(()=>_nb3bMage('ogre',15,'オーガ・ブルートの魔法兵', _NB3B_CLEAVER, _NB3B_SCALE), _nbRand(3,6)) },
+  ],
+ },
+};
+function initNergolB3b(){ _nergolInitZone('_nergolB3b', NERGOL_B3B_AREAS); }
+function checkNergolB3bRespawn(){ _lairCheckRespawnGeneric('nergolb3b', initNergolB3b); }
+function defeatNergolB3bRoom(id){ _nergolDefeatZone('_nergolB3b', NERGOL_B3B_AREAS, id); }
+LAIR_DUNGEON_REG.nergolb3b = { fixedTheme:'nergolB3bGarrison', areaRates:NERGOL_AREA_RATES, stateProp:'_nergolB3b', roomAreas:NERGOL_B3B_AREAS, defeatFn:(id)=>defeatNergolB3bRoom(id), rescuedNamesProp:'_nergolRescuedNames', wanderFn:(area)=>null, wanderCombatFn:(m,r)=>startHruinWanderCombat(m,r),
+ rateExempt:(nid)=>NERGOL_B3B_FIXED.includes(nid),
+ nodeTable:(nid, theme)=>{
+  if(nid === 'NERGOL_B3B_ROOM_A' && !PC._nergolB3bGuardRoomSeen){
+   // 詰め所：最初に訪れたときだけ、エリア1相当のトロルレイダーが6体いる
+   return [{ spawn:()=>{ PC._nergolB3bGuardRoomSeen = true; return _nb3bRaiders(6); } }];
+  }
+  if(nid === 'NERGOL_B3B_ROOM_M') return [{ barricade:true, spawn:()=> [_nb3bGendarme(), _nb3bGendarme(), _nb3bGendarme()] }];
+  if(nid === 'NERGOL_B3B_ROOM_Q') return [{ spawn:()=> [
+   _nb3bWarrior('troll', 25, 'エルダー・トロールの騎士', _NB3B_GREATSWORD, null, _NB2_PLATE),
+   _nb3bMage('ogre', 25, 'オーガ・ブルートの魔道士', _NB3B_STAFF, _NB2_PLATE),
+  ] }];
+  return null;
+ } };
+
+const NERGOL_B3B_DEFS = {
+ ROOM_A: { t:()=>'35m四方の部屋。使い込まれた長机が、部屋の中央に置かれている。北壁の東端に、上りの階段がある。東壁の中央と、西壁の中央に、それぞれ扉がある。',
+  e:[['↑ 北壁東端の階段を上る（地下2階へ）','@B2B'], ['→ 東壁中央の扉へ','ROOM_B'], ['← 西壁中央の扉へ','PASSAGE_2']] },
+ PASSAGE_2: { t:()=>'南北25mの通路。北は、T字路になっている。南端は行き止まりで、東壁に扉がある。',
+  e:[['↑ 北のT字路へ','TJ_1'], ['→ 南端東壁の扉へ','ROOM_A']] },
+ TJ_1: { t:()=>'南北に延びる通路から、東へ通路が分岐するT字路。',
+  e:[['↑ 北の通路へ','PASSAGE_4'], ['→ 東の通路へ','PASSAGE_3'], ['↓ 南の通路へ','PASSAGE_2']] },
+ PASSAGE_4: { t:()=>'南北15mの通路。南は、T字路になっている。北端は行き止まりで、北壁に扉がある。',
+  e:[['↑ 北端の扉へ','^B3B_D:ROOM_D'], ['↓ 南のT字路へ','TJ_1']] },
+ PASSAGE_3: { t:()=>'東西20mの通路。西は、T字路になっている。東端は行き止まりで、北壁に扉がある。',
+  e:[['→ 東端北壁の扉へ','ROOM_F'], ['← 西のT字路へ','TJ_1']] },
+ ROOM_F: { t:()=>'南北20m、東西15mの部屋。北壁の中央と、南壁の西端に、それぞれ扉がある。',
+  e:[['↑ 北壁中央の扉へ','ROOM_E'], ['↓ 南壁西端の扉へ','PASSAGE_3']] },
+ ROOM_E: { t:()=>'南北10m、東西15mの部屋。北壁の中央と、南壁の中央に、それぞれ扉がある。',
+  e:[['↑ 北壁中央の扉へ','^B3B_E:COL_1'], ['↓ 南壁中央の扉へ','ROOM_F']] },
+ ROOM_D: { t:()=>'南北20m、東西15mの部屋。北壁の西端に、柱廊へ通じるアーチがある。',
+  e:[['↑ 北壁西端のアーチへ','COL_1'], ['↓ 南壁西端の扉へ','~B3B_D:PASSAGE_4']] },
+ COL_1: { t:()=>'幅15m、高さ20mの柱廊が、東西に50m続いている。南壁の東端に扉があり、西端には、部屋へ通じるアーチがある。',
+  e:[['↓ 南壁東端の扉へ','ROOM_C'], ['↓ 南壁西端のアーチへ','ROOM_D'], ['↓ 南壁の東端から25mのところの扉へ','~B3B_E:ROOM_E']] },
+ ROOM_C: { t:()=>'南北20m、東西15mの部屋。北壁の中央と、南壁の中央に、それぞれ扉がある。',
+  e:[['↑ 北壁中央の扉へ','COL_1'], ['↓ 南壁中央の扉へ','PASSAGE_1']] },
+ PASSAGE_1: { t:()=>'南北25mの通路。北端は、扉で終わっている。南端は、部屋へ通じるアーチで終わっている。',
+  e:[['↑ 北端の扉へ','ROOM_C'], ['↓ 南端のアーチへ','ROOM_B']] },
+ ROOM_B: { t:()=>'南北20m、東西15mの部屋。北壁の中央に、通路へ通じるアーチがある。東壁の南端から10mのところと、南壁の中央と、西壁の南端から10mのところに、それぞれ扉がある。',
+  e:[['↑ 北壁中央のアーチへ','PASSAGE_1'], ['→ 東壁南寄りの扉へ','ROOM_G'], ['↓ 南壁中央の扉へ','PASSAGE_8'], ['← 西壁南寄りの扉へ','ROOM_A']] },
+ PASSAGE_8: { t:()=>'南北10mの通路。北端は行き止まりで、北壁に扉がある。南端は、西へ折れ曲がっている。',
+  e:[['↑ 北端の扉へ','ROOM_B'], ['↓ 南端から西へ','PASSAGE_9']] },
+ PASSAGE_9: { t:()=>'東西50mの通路。東端は、北へ折れ曲がっている。西端は、南へ折れ曲がっている。',
+  e:[['→ 東端から北へ','PASSAGE_8'], ['← 西端から南へ','PASSAGE_10'], ['↓ 南壁の東端から15mのところの扉へ','~B3B_K:ROOM_K']] },
+ PASSAGE_10: { t:()=>'南北35mの通路。北端は、東へ折れ曲がっている。南端も、東へ折れ曲がっている。東壁の中央に、扉がある。',
+  e:[['↑ 北端から東へ','PASSAGE_9'], ['↓ 南端から東へ','PASSAGE_11'], ['→ 東壁中央の扉へ','ROOM_L']] },
+ PASSAGE_11: { t:()=>'東西55mの通路。西端は、北へ折れ曲がっている。東端は行き止まりで、東壁に扉がある。扉には、分厚い鉄板に爪で引っ掻いたような文字で「治安局分署（受付時間：9時から17時）」と書かれている。北壁の東端から15mのところと、北壁の中央に、それぞれ扉がある。',
+  e:[['→ 東端の扉へ','ROOM_M'], ['↑ 北壁東寄りの扉へ','ROOM_K'], ['↑ 北壁中央の扉へ','ROOM_L'], ['← 西端から北へ','PASSAGE_10']] },
+ ROOM_L: { t:()=>'南北15m、東西20mの部屋。南壁の東端と、西壁の中央に、それぞれ扉がある。',
+  e:[['↓ 南壁東端の扉へ','PASSAGE_11'], ['← 西壁中央の扉へ','PASSAGE_10']] },
+ ROOM_K: { t:()=>'南北15m、東西20mの部屋。北壁の西端に扉がある。南壁の西端から10mのところにも、扉がある。',
+  e:[['↑ 北壁西端の扉へ','^B3B_K:PASSAGE_9'], ['↓ 南壁西寄りの扉へ','PASSAGE_11']] },
+ ROOM_M: { t:()=>'35m四方の部屋。高さ20mの丸天井になっている。東壁の中央と、西壁の中央に、それぞれ扉がある。部屋の真ん中を、南北にバリケードが横切っている。',
+  e:[['→ 東壁中央の扉へ','ROOM_N'], ['← 西壁中央の扉へ','PASSAGE_11']] },
+ ROOM_N: { t:()=>'南北15m、東西20mの部屋。部屋の中央は、カウンターで東西に仕切られている。北壁の東端に扉がある。南壁の東端には、部屋へ通じるアーチがある。西壁の中央にも、扉がある。',
+  e:[['↑ 北壁東端の扉へ','ROOM_P'], ['↓ 南壁東端のアーチへ','ROOM_O'], ['← 西壁中央の扉へ','ROOM_M']] },
+ ROOM_O: { t:()=>'南北20m、東西15mの部屋。北壁の西端に、部屋へ通じるアーチがある。',
+  e:[['↑ 北壁西端のアーチへ','ROOM_N']] },
+ ROOM_P: { t:()=>'南北10m、東西15mの部屋。南壁の中央と、西壁の北端に、それぞれ扉がある。',
+  e:[['↓ 南壁中央の扉へ','ROOM_N'], ['← 西壁北端の扉へ','ROOM_Q']] },
+ ROOM_Q: { t:()=>'南北15m、東西10mの部屋。東壁の南端に、扉がある。',
+  e:[['→ 東壁南端の扉へ','ROOM_P']] },
+ ROOM_G: { t:()=>'南北15m、東西20mの部屋。東壁の中央と、南壁の東端から10mのところと、西壁の中央に、それぞれ扉がある。',
+  e:[['→ 東壁中央の扉へ','PASSAGE_5'], ['↓ 南壁東寄りの扉へ','ROOM_H'], ['← 西壁中央の扉へ','ROOM_B']] },
+ ROOM_H: { t:()=>'南北20mの部屋。北壁の東端から10mのところに、扉がある。',
+  e:[['↑ 北壁東寄りの扉へ','ROOM_G']] },
+ PASSAGE_5: { t:()=>'東西5mの通路。南北に流れる大きな水路に面していて、北側に、水路の岸へ下りる階段がある。東は、水路をまたぐ15mほどの石橋で、対岸の通路へ続いている。西端は行き止まりで、西壁に扉がある。',
+  e:[['↓ 北側の階段を下りる（水路へ）','CANAL_2'], ['→ 東の石橋を渡る','PASSAGE_6'], ['← 西端の扉へ','ROOM_G']] },
+ PASSAGE_6: { t:()=>'東西20mの通路。東端は行き止まりで、北壁と南壁に、それぞれ扉がある。西端は、水路をまたぐ石橋につながっている。',
+  e:[['↑ 北壁の扉へ','ROOM_J'], ['↓ 南壁の扉へ','ROOM_I'], ['← 西の石橋を渡る','PASSAGE_5']] },
+ ROOM_J: { t:()=>'南北20m、東西15mの部屋。南壁の中央に、扉がある。',
+  e:[['↓ 南壁中央の扉へ','PASSAGE_6']] },
+ ROOM_I: { t:()=>'15m四方の部屋。北壁の東端に、扉がある。',
+  e:[['↑ 北壁東端の扉へ','PASSAGE_6']] },
+ CANAL_2: { t:()=>'南から北へ、幅15mの水路が、ゆったりと流れている。深さは、よくわからない。水路の西岸に沿って、南北25mの岸壁通路が延びていて、その北端は、西へ折れ曲がっている。岸壁通路の中ほどからは、5mほどの桟橋が、水路に向かって延びている。南寄りの岸壁には、通路へ上る階段がある。',
+  e:[['← 北端から西へ','PASSAGE_7'], ['↑ 階段を上る','PASSAGE_5'], ['@BOAT','@BOAT']] },
+ PASSAGE_7: { t:()=>'東西15mの通路。東端は、南へ折れ曲がっている。西端は、下りの階段になっている。',
+  e:[['→ 東端から南へ','CANAL_2'], ['← 西端の階段を下りる（地下4階へ）','@B4']] },
+};
+const NERGOL_B3B_HEAD = NERGOL_B3_HEAD;
+function _nb3bBoatHere(){ return !!(PC._nergolB3bBoat); }
+function _nb3bBoatRide(){
+ const st = document.getElementById('story');
+ if(PC.gold < 50){
+  st.innerHTML = NERGOL_B3B_HEAD + `<span style="color:#e8e4d8">ドワーフは、無言のまま、指を5本ずつ2回立てて見せた。50ゴールドが要るようだ。</span>`;
+  renderChoices([{label:'▶ OK', fn:()=>go('NERGOL_B3B_CANAL_2')}]);
+  scrollToTop();
+  return;
+ }
+ PC.gold -= 50; updateHUD();
+ PC._nergolB3bBoat = false;
+ st.innerHTML = NERGOL_B3B_HEAD + `<span style="color:#e8e4d8">50ゴールドを渡すと、ドワーフは黙って頷き、木箱の隙間に座る場所を空けてくれた。平底船は桟橋を離れ、水路の流れに乗って、ゆっくりと進んでいく。<br><br>やがて、岸壁通路のある別の水路へ出ると、ドワーフは船を桟橋につけ、顎で降りるように促した。</span>`;
+ renderChoices([{label:'▶ 船を降りる', fn:()=>go('NERGOL_B3_CANAL_3')}]);
+ scrollToTop();
+}
+function _nergolB3bMakeNode(key, d){
+ const nid = 'NERGOL_B3B_' + key;
+ const isRoom = !!NERGOL_B3B_AREAS[nid];
+ return {
+  scene:'dungeon',
+  txt:()=>{
+   checkNergolB3bRespawn();
+   let extra = '';
+   if(key === 'CANAL_2' && _nb3bBoatHere()) extra = '<br><br>桟橋には、樽や木箱を山のように積んだ、見るからに頑丈な造りの平底船が停まっている。禿げた頭のドワーフが、黙々と、岸壁通路に並んだ木箱や樽を船に積み込んでいる。';
+   return NERGOL_B3B_HEAD + d.t() + extra + (isRoom ? _lairRoomStatusTextGeneric('nergolb3b', nid) : '');
+  },
+  choices:()=>{
+   if(isRoom){
+    checkNergolB3bRespawn();
+    const lair = PC._nergolB3b;
+    if(lair.themeId && lair.nodeState[nid] && !lair.nodeState[nid].defeated){
+     return [{label:_lairEncounterLabel(lair.nodeState[nid]), fn:()=>_lairStartEncounterGeneric('nergolb3b', nid)}];
+    }
+   }
+   const out = [];
+   d.e.forEach(([label, dest])=>{
+    if(dest === '@B2B') out.push({label, fn:()=>go('NERGOL_B2B_PASSAGE_2')});
+    else if(dest === '@B4') out.push({label, fn:()=>go('NERGOL_B3B_B4_STUB')});
+    else if(dest === '@BOAT'){ if(_nb3bBoatHere()) out.push({label:' 平底船に乗せてもらう（50GP）', fn:()=>_nb3bBoatRide()}); }
+    else if(dest.startsWith('~')){
+     const [sk, to] = dest.slice(1).split(':');   // 隠し扉の裏側：反対側から通ったことがあるときだけ出る
+     if(_nergolSecretKnown(sk)) out.push({label, fn:()=>go('NERGOL_B3B_' + to)});
+    }
+    else if(dest.startsWith('^')){
+     const [sk, to] = dest.slice(1).split(':');   // 隠し扉の表側：通り抜けると、反対側にも扉があることに気づく
+     out.push({label, fn:()=>{ _nergolSecretLearn(sk); go('NERGOL_B3B_' + to); }});
+    }
+    else if(dest === 'CANAL_2') out.push({label, fn:()=>{ PC._nergolB3bBoat = Math.random() < 0.10; go('NERGOL_B3B_CANAL_2'); }});   // 訪れるたびに10%で平底船が停まっている
+    else out.push({label, fn:()=>go('NERGOL_B3B_' + dest)});
+   });
+   return out;
+  },
+ };
+}
+(function(){
+ const nodes = {};
+ Object.keys(NERGOL_B3B_DEFS).forEach(k=>{ nodes['NERGOL_B3B_' + k] = _nergolB3bMakeNode(k, NERGOL_B3B_DEFS[k]); });
+ // ゾーンIIIの水路1から平底船に乗って着いたとき：桟橋に下りるか、そのまま乗り続けるか（乗り続けるとゾーンIの水路3へ）
+ nodes.NERGOL_B3B_CANAL_2_BOAT_ARRIVE = {
+  scene:'dungeon',
+  txt:()=>NERGOL_B3B_HEAD + `平底船は、水路の流れに乗って進み、やがて、桟橋のある岸壁通路の脇で、ゆっくりと速度を落とした。ドワーフは、こちらを振り返り、桟橋と、その先の水路を、顎で順に指した。<br><br>ここで降りることもできるし、このまま乗っていれば、船は、さらに先へ進んでいくようだ。`,
+  choices:()=>[
+   {label:'↓ 桟橋に下りる', fn:()=>{ PC._nergolB3bBoat = false; go('NERGOL_B3B_CANAL_2'); }},
+   {label:' そのまま船に乗り続ける', fn:()=>{
+     const st = document.getElementById('story');
+     st.innerHTML = NERGOL_B3B_HEAD + `<span style="color:#e8e4d8">ドワーフは、小さく頷くと、再び舵を握った。船は桟橋を離れ、水路の流れに乗って、ゆっくりと進んでいく。<br><br>やがて、岸壁通路のある別の水路へ出ると、ドワーフは船を桟橋につけ、顎で降りるように促した。</span>`;
+     renderChoices([{label:'▶ 船を降りる', fn:()=>go('NERGOL_B3_CANAL_3')}]);
+     scrollToTop();
+   }},
+  ],
+ };
+ nodes.NERGOL_B3B_B4_STUB = {
+  scene:'dungeon',
+  txt:()=>NERGOL_B3B_HEAD + `石の階段を少し下ると、壁に突き当たって途切れている。ここから先へは進めそうにない。`,
+  choices:()=>[{label:'↑ 階段を上って戻る', fn:()=>go('NERGOL_B3B_PASSAGE_7')}],
+ };
+ Object.assign(NODES, nodes);
+ Object.keys(nodes).forEach(id=>DUNGEON_NODES.add(id));
+})();
+
+// ══════════════════════════════════════════
+// ネルゴルークの墳墓 地下3階（ゾーンIII）
+// 入口：地下2階ゾーンIIIの通路4の東端の階段（通路1の西壁北端が上り階段）。水路1の桟橋の角笛で平底船を呼べる（ゾーンIIの水路2へ）
+// エリア番号：1＝ハーフオーク／トロール／ハイゴブリンの憲兵隊、2＝ハイゴブリンの憲兵隊／エルダー・トロールの精鋭部隊、3＝エルダー・トロールの精鋭部隊／憲兵隊
+// ══════════════════════════════════════════
+const NERGOL_B3C_AREAS = {
+ NERGOL_B3C_ROOM_A:1, NERGOL_B3C_ROOM_B:1, NERGOL_B3C_ROOM_C:1, NERGOL_B3C_ROOM_D:1, NERGOL_B3C_ROOM_F:1,
+ NERGOL_B3C_ROOM_E:2, NERGOL_B3C_ROOM_G:2, NERGOL_B3C_ROOM_H:2, NERGOL_B3C_ROOM_I:2, NERGOL_B3C_ROOM_J:2,
+ NERGOL_B3C_ROOM_K:3, NERGOL_B3C_ROOM_L:3, NERGOL_B3C_ROOM_M:3, NERGOL_B3C_ROOM_N:3,
+};
+const NERGOL_B3C_THEMES = {
+ nergolB3cGarrison: {
+  name: '治安局の駐屯地',
+  entryFlavor: '',
+  area1: [
+   { spawn:()=> _nbNpcGroup(()=>_nb3bElite('orc', _nbRand(7,10), 'ハーフオーク'), _nbRand(2,7)) },
+   { spawn:()=> _nbNpcGroup(()=>_nb3bElite('troll', _nbRand(7,10), 'トロール'), _nbRand(2,7)) },
+   { spawn:()=> _nbNpcGroup(()=>_nbHighGoblin(7,10,'ハイゴブリンの憲兵'), _nbRand(2,7)) },
+  ],
+  area2: [
+   { spawn:()=> _nbNpcGroup(()=>_nbHighGoblin(7,10,'ハイゴブリンの憲兵'), _nbRand(2,7)) },
+   { spawn:()=> _nbNpcGroup(()=>_nb3bElite('troll',15,'エルダー・トロールの精鋭'), _nbRand(3,6)) },
+  ],
+  area3: [
+   { spawn:()=> _nbNpcGroup(()=>_nb3bElite('troll',15,'エルダー・トロールの精鋭'), _nbRand(3,6)) },
+   { spawn:()=> _nbNpcGroup(_nb3bGendarme, _nbRand(1,6)) },
+  ],
+ },
+};
+function initNergolB3c(){ _nergolInitZone('_nergolB3c', NERGOL_B3C_AREAS); }
+function checkNergolB3cRespawn(){ _lairCheckRespawnGeneric('nergolb3c', initNergolB3c); }
+function defeatNergolB3cRoom(id){ _nergolDefeatZone('_nergolB3c', NERGOL_B3C_AREAS, id); }
+LAIR_DUNGEON_REG.nergolb3c = { fixedTheme:'nergolB3cGarrison', areaRates:NERGOL_AREA_RATES, stateProp:'_nergolB3c', roomAreas:NERGOL_B3C_AREAS, defeatFn:(id)=>defeatNergolB3cRoom(id), rescuedNamesProp:'_nergolRescuedNames', wanderFn:(area)=>null, wanderCombatFn:(m,r)=>startHruinWanderCombat(m,r) };
+
+const NERGOL_B3C_DEFS = {
+ ROOM_A: { t:()=>'南北15m、東西30mの部屋。北壁の東端と、東壁の中央と、南壁の西端と、西壁の中央に、それぞれ扉がある。南壁の東端から10mのところには、通路へ通じるアーチがある。',
+  e:[['↑ 北壁東端の扉へ','ROOM_C'], ['→ 東壁中央の扉へ','ROOM_B'], ['↓ 南壁東寄りのアーチへ','PASSAGE_1'], ['↓ 南壁西端の扉へ','PASSAGE_3'], ['← 西壁中央の扉へ','PASSAGE_6']] },
+ ROOM_B: { t:()=>'南北20m、東西15mの部屋。南壁の東端と、西壁の北端から10mのところに、それぞれ扉がある。',
+  e:[['↓ 南壁東端の扉へ','PASSAGE_4'], ['← 西壁北寄りの扉へ','ROOM_A']] },
+ ROOM_C: { t:()=>'南北20m、東西15mの部屋。南壁の中央と、東壁の北端から10mのところに、それぞれ扉がある。',
+  e:[['↓ 南壁中央の扉へ','ROOM_A'], ['→ 東壁北寄りの扉へ','ROOM_D']] },
+ ROOM_D: { t:()=>'15m四方の部屋。北壁の中央と、西壁の中央に、それぞれ扉がある。',
+  e:[['↑ 北壁中央の扉へ','ROOM_E'], ['← 西壁中央の扉へ','ROOM_C']] },
+ ROOM_E: { t:()=>'南北20m、東西15mの部屋。南壁の東端に、扉がある。',
+  e:[['↓ 南壁東端の扉へ','ROOM_D']] },
+ PASSAGE_1: { t:()=>'南北20mの通路。北端は、部屋へ通じるアーチで終わっている。南端は、西へ折れ曲がっている。東壁の中央に、扉がある。西壁の北端には、上りの階段がある。',
+  e:[['← 西壁北端の階段を上る（地下2階へ）','@B2C'], ['↑ 北端のアーチへ','ROOM_A'], ['↓ 南端から西へ','PASSAGE_2'], ['→ 東壁中央の扉へ','PASSAGE_4']] },
+ PASSAGE_2: { t:()=>'東西25mの通路。東端は、北へ折れ曲がっている。西端も、北へ折れ曲がっている。',
+  e:[['→ 東端から北へ','PASSAGE_1'], ['← 西端から北へ','PASSAGE_3']] },
+ PASSAGE_3: { t:()=>'南北25mの通路。北端は行き止まりで、北壁に扉がある。南端は、東へ折れ曲がっている。',
+  e:[['↑ 北端の扉へ','ROOM_A'], ['↓ 南端から東へ','PASSAGE_2']] },
+ PASSAGE_4: { t:()=>'東西20mの通路。東端は行き止まりで、北壁と南壁に、それぞれ扉がある。西端も行き止まりで、西壁に扉がある。',
+  e:[['↑ 東端北壁の扉へ','ROOM_B'], ['↓ 東端南壁の扉へ','PASSAGE_5'], ['← 西端の扉へ','PASSAGE_1']] },
+ PASSAGE_5: { t:()=>'南北20mの通路。北端は行き止まりで、北壁に扉がある。南端も行き止まりで、南壁に、屋外へ通じる扉がある。西壁の南端には、開口部があり、下り階段が続いている。',
+  e:[['↑ 北端の扉へ','PASSAGE_4'], ['↓ 南端の扉から屋外へ','@OUT'], ['← 西壁南端の開口部から階段へ（地下4階へ）','@B4']] },
+ PASSAGE_6: { t:()=>'東西15mの通路。東端は行き止まりで、東壁に扉がある。西端も行き止まりで、西壁に扉がある。',
+  e:[['→ 東端の扉へ','ROOM_A'], ['← 西端の扉へ','ROOM_F']] },
+ ROOM_F: { t:()=>'南北20m、東西25mの部屋。北壁の東端から10mのところと、東壁の南端と、南壁の中央に、それぞれ扉がある。',
+  e:[['↑ 北壁東寄りの扉へ','ROOM_G'], ['→ 東壁南端の扉へ','PASSAGE_6'], ['↓ 南壁中央の扉へ','PASSAGE_8'], ['← 西壁南寄りの扉へ','~B3C_F:ROOM_J']] },
+ ROOM_G: { t:()=>'10m四方の部屋。東壁の北端と、南壁の東端と、西壁の南端に、それぞれ扉がある。',
+  e:[['→ 東壁北端の扉へ','ROOM_H'], ['↓ 南壁東端の扉へ','ROOM_F'], ['← 西壁南端の扉へ','PASSAGE_7']] },
+ ROOM_H: { t:()=>'10m四方の部屋。西壁の南端に、扉がある。',
+  e:[['← 西壁南端の扉へ','ROOM_G']] },
+ PASSAGE_7: { t:()=>'東西10mの通路。東端は行き止まりで、東壁に扉がある。西端も行き止まりで、西壁に扉がある。',
+  e:[['→ 東端の扉へ','ROOM_G'], ['← 西端の扉へ','ROOM_I']] },
+ ROOM_I: { t:()=>'20m四方の部屋。東壁の南端と、南壁の東端から10mのところに、それぞれ扉がある。',
+  e:[['→ 東壁南端の扉へ','PASSAGE_7'], ['↓ 南壁東寄りの扉へ','ROOM_J']] },
+ ROOM_J: { t:()=>'25m四方の部屋。北壁の中央と、東壁の中央に、それぞれ扉がある。',
+  e:[['↑ 北壁中央の扉へ','ROOM_I'], ['→ 東壁中央の扉へ','^B3C_F:ROOM_F']] },
+ PASSAGE_8: { t:()=>'南北15mの通路。北端は行き止まりで、北壁に扉がある。南端は、西へ折れ曲がっている。',
+  e:[['↑ 北端の扉へ','ROOM_F'], ['↓ 南端から西へ','PASSAGE_9']] },
+ PASSAGE_9: { t:()=>'東西35mの通路。東端は、北へ折れ曲がっている。西端は、南へ折れ曲がっている。',
+  e:[['→ 東端から北へ','PASSAGE_8'], ['← 西端から南へ','PASSAGE_10']] },
+ PASSAGE_10: { t:()=>'南北10mの通路。北端は、東へ折れ曲がっている。南端は、水路の岸壁通路へ下りる階段になっている。',
+  e:[['↑ 北端から東へ','PASSAGE_9'], ['↓ 南端の階段を下りる（水路へ）','CANAL_1_E']] },
+ CANAL_1: { t:()=>'東から西へ、幅10mの水路が流れている。水路の北岸に沿って、東西35mの岸壁通路が延びている。東端は行き止まりで、北側に、上り階段がある。西端も行き止まりで、西側に、上り階段がある。岸壁通路の西端から15mのところには、5mほどの桟橋が、水路に向かって延びている。',
+  e:[['→ 東端北側の階段を上る','PASSAGE_10'], ['← 西端西側の階段を上る','PASSAGE_11'], ['@PIER','@PIER']] },
+ PASSAGE_11: { t:()=>'南北5mの通路。北端は、部屋へ通じるアーチで終わっている。南端は行き止まりで、東側に、水路の岸壁通路へ下りる階段がある。',
+  e:[['↑ 北端のアーチへ','ROOM_L'], ['↓ 南端東側の階段を下りる（水路へ）','CANAL_1_W']] },
+ ROOM_L: { t:()=>'15m四方の部屋。北壁の西端に、通路へ通じるアーチがある。東壁の中央に扉がある。南壁の中央には、通路へ通じるアーチがある。',
+  e:[['↑ 北壁西端のアーチへ','PASSAGE_12'], ['→ 東壁中央の扉へ','ROOM_K'], ['↓ 南壁中央のアーチへ','PASSAGE_11']] },
+ ROOM_K: { t:()=>'南北15m、東西20mの部屋。西壁の中央に、扉がある。南壁の東端から10mのところには窓があり、水路の岸壁通路を見渡すことができる。',
+  e:[['← 西壁中央の扉へ','ROOM_L']] },
+ PASSAGE_12: { t:()=>'南北30mの通路。北端は行き止まりで、東壁に扉がある。南端は、部屋へ通じるアーチで終わっている。東壁の北端から20mのところにも、扉がある。',
+  e:[['→ 北端東壁の扉へ','ROOM_N'], ['→ 東壁北寄りの扉へ','ROOM_M'], ['↓ 南端のアーチへ','ROOM_L']] },
+ ROOM_M: { t:()=>'20m四方の部屋。西壁の北端から10mのところに、扉がある。',
+  e:[['← 西壁北寄りの扉へ','PASSAGE_12']] },
+ ROOM_N: { t:()=>'南北25m、東西20mの部屋。西壁の南端に、扉がある。',
+  e:[['← 西壁南端の扉へ','PASSAGE_12']] },
+};
+const NERGOL_B3C_HEAD = NERGOL_B3_HEAD;
+function _nb3cHornBlow(nid){
+ const st = document.getElementById('story');
+ PC._nergolB3cBoat = true;
+ st.innerHTML = NERGOL_B3C_HEAD + `<span style="color:#e8e4d8">桟橋にかかっていた角笛を、思い切り吹いた。低い音が、水路の壁に反響して、遠くまで響いていく。<br><br>しばらく待っていると、水路の西側から、樽や木箱を山のように積んだ、見るからに頑丈な造りの平底船が、ゆっくりと現れた。禿げた頭のドワーフが、船を桟橋につける。</span>`;
+ renderChoices([{label:'▶ OK', fn:()=>go(nid)}]);
+ scrollToTop();
+}
+function _nb3cBoatRide(){
+ const st = document.getElementById('story');
+ if(PC.gold < 50){
+  st.innerHTML = NERGOL_B3C_HEAD + `<span style="color:#e8e4d8">ドワーフは、無言のまま、指を5本ずつ2回立てて見せた。50ゴールドが要るようだ。</span>`;
+  renderChoices([{label:'▶ OK', fn:()=>go('NERGOL_B3C_CANAL_1_PIER')}]);
+  scrollToTop();
+  return;
+ }
+ PC.gold -= 50; updateHUD();
+ PC._nergolB3cBoat = false;
+ st.innerHTML = NERGOL_B3C_HEAD + `<span style="color:#e8e4d8">50ゴールドを渡すと、ドワーフは黙って頷き、木箱の隙間に座る場所を空けてくれた。平底船は桟橋を離れ、水路の流れに乗って、ゆっくりと進んでいく。</span>`;
+ renderChoices([{label:'▶ 船に揺られる', fn:()=>go('NERGOL_B3B_CANAL_2_BOAT_ARRIVE')}]);
+ scrollToTop();
+}
+function _nergolB3cMakeNode(key, d, nodeKey){
+ const nid = 'NERGOL_B3C_' + (nodeKey || key);
+ const isRoom = !!NERGOL_B3C_AREAS[nid];
+ return {
+  scene:'dungeon',
+  txt:()=>{
+   checkNergolB3cRespawn();
+   let extra = '';
+   if(key === 'CANAL_1'){
+    extra = '<br><br>桟橋には、角笛がかかっている。';
+    if(PC._nergolB3cBoat) extra += '<br>桟橋には、樽や木箱を積んだ平底船が停まっていて、禿げた頭のドワーフが、船の上で待っている。';
+   }
+   if(key === 'ROOM_K') extra = '';
+   return NERGOL_B3C_HEAD + d.t() + extra + (isRoom ? _lairRoomStatusTextGeneric('nergolb3c', nid) : '');
+  },
+  choices:()=>{
+   if(isRoom){
+    checkNergolB3cRespawn();
+    const lair = PC._nergolB3c;
+    if(lair.themeId && lair.nodeState[nid] && !lair.nodeState[nid].defeated){
+     return [{label:_lairEncounterLabel(lair.nodeState[nid]), fn:()=>_lairStartEncounterGeneric('nergolb3c', nid)}];
+    }
+   }
+   const out = [];
+   d.e.forEach(([label, dest])=>{
+    if(dest === '@B2C') out.push({label, fn:()=>go('NERGOL_B2C_PASSAGE_4')});
+    else if(dest === '@B4') out.push({label, fn:()=>go('NERGOL_B3C_B4_STUB')});
+    else if(dest === '@OUT') out.push({label, fn:()=>go('NERGOL_SURF_B3C')});
+    else if(dest === '@PIER'){
+     if(PC._nergolB3cBoat) out.push({label:' 平底船に乗せてもらう（50GP）', fn:()=>_nb3cBoatRide()});
+     else out.push({label:' 桟橋の角笛を吹く', fn:()=>_nb3cHornBlow(nid)});
+    }
+    else if(dest.startsWith('~')){
+     const [sk, to] = dest.slice(1).split(':');
+     if(_nergolSecretKnown(sk)) out.push({label, fn:()=>go('NERGOL_B3C_' + to)});
+    }
+    else if(dest.startsWith('^')){
+     const [sk, to] = dest.slice(1).split(':');
+     out.push({label, fn:()=>{ _nergolSecretLearn(sk); go('NERGOL_B3C_' + to); }});
+    }
+    else if(dest === 'CANAL_1_E' || dest === 'CANAL_1_W') out.push({label, fn:()=>go('NERGOL_B3C_CANAL_1')});
+    else out.push({label, fn:()=>go('NERGOL_B3C_' + dest)});
+   });
+   return out;
+  },
+ };
+}
+(function(){
+ const nodes = {};
+ Object.keys(NERGOL_B3C_DEFS).forEach(k=>{ nodes['NERGOL_B3C_' + k] = _nergolB3cMakeNode(k, NERGOL_B3C_DEFS[k]); });
+ nodes.NERGOL_B3C_B4_STUB = {
+  scene:'dungeon',
+  txt:()=>NERGOL_B3C_HEAD + `石の階段を少し下ると、壁に突き当たって途切れている。ここから先へは進めそうにない。`,
+  choices:()=>[{label:'↑ 階段を上って戻る', fn:()=>go('NERGOL_B3C_PASSAGE_5')}],
+ };
+ // 屋外への扉（屋外からは隠し扉）：一度外へ出ると、その扉の存在が分かり、塚の外から入れるようになる
+ nodes.NERGOL_SURF_B3C = {
+  scene:'dungeon',
+  txt:()=>`<span style="color:#f0ece0">${NERGOL_OUTER_NAME}</span><br><br>扉を押し開けると、塚の外側の、草に覆われた岩陰に出た。外の光と風が、さっと吹き込んでくる。扉は、外から見ると、岩肌とほとんど見分けがつかない。`,
+  choices:()=>[
+   {label:'↑ 外へ出る', fn:()=>{ if(!PC._nergolSurfKnown) PC._nergolSurfKnown = {}; PC._nergolSurfKnown.doorC = true; nergolExit(); }},
+   {label:'↓ 扉の内側へ戻る', fn:()=>go('NERGOL_B3C_PASSAGE_5')},
+  ],
+ };
+ Object.assign(NODES, nodes);
+ Object.keys(nodes).forEach(id=>DUNGEON_NODES.add(id));
+})();
 
 // ══════════════════════════════════════════
 // ネルゴルークの墳墓 地下2階（ゾーンII：黒い球体の部屋）
@@ -83547,7 +84421,7 @@ function _nergolB2bMakeNode(key, d){
    const out = [];
    d.e.forEach(([label, dest])=>{
     if(dest === '@B1_5') out.push({label, fn:()=>go('NERGOL_B1_COL_5')});
-    else if(dest === '@B3') out.push({label, fn:()=>{ PC._nergolB3Back = nid; go('NERGOL_B3_STUB'); }});
+    else if(dest === '@B3') out.push({label, fn:()=>go('NERGOL_B3B_ROOM_A')});
     else if(dest === '@LOCK') out.push({label, fn:()=>{
      const st = document.getElementById('story');
      st.innerHTML = NERGOL_B2_HEAD + `<span style="color:#e8e4d8">扉は固く閉ざされていて、押しても引いても、びくともしない。</span>`;
@@ -83599,7 +84473,7 @@ LAIR_DUNGEON_REG.nergolb2c = { fixedTheme:'nergolB2cGuards', areaRates:NERGOL_B2
   { spawn:_nbGuardGroup },                                                                  // ハイゴブリンの衛兵：Lv4〜6
  ] };
 const NERGOL_B2C_DEFS = {
- PASSAGE_1: { t:()=>'南北50mの通路。北端は、地下1階の部屋Pへつながる上り階段になっている。南端は西へ折れ曲がっている。西壁の北端から10mのところに扉がある。',
+ PASSAGE_1: { t:()=>'南北50mの通路。北端は、地下1階へつながる上り階段になっている。南端は西へ折れ曲がっている。西壁の北端から10mのところに扉がある。',
   e:[['↑ 北端の階段を上る（地下1階へ）','@B1_P'], ['← 西壁北寄りの扉へ','ROOM_B'], ['↓ 南端から西へ','PASSAGE_2']] },
  PASSAGE_2: { t:()=>'東西45mの通路。東端は北へ折れ曲がり、西端も北へ折れ曲がっている。北壁の西端から20mのところに扉がある。',
   e:[['→ 東端から北へ','PASSAGE_1'], ['↑ 北壁西寄りの扉へ','ROOM_A'], ['← 西端から北へ','PASSAGE_3']] },
@@ -83632,7 +84506,7 @@ function _nergolB2cMakeNode(key, d){
    const out = [];
    d.e.forEach(([label, dest])=>{
     if(dest === '@B1_P') out.push({label, fn:()=>go('NERGOL_B1_ROOM_P')});
-    else if(dest === '@B3') out.push({label, fn:()=>{ PC._nergolB3Back = nid; go('NERGOL_B3_STUB'); }});
+    else if(dest === '@B3') out.push({label, fn:()=>go('NERGOL_B3C_PASSAGE_1')});
     else out.push({label, fn:()=>go('NERGOL_B2C_' + dest)});
    });
    return out;
@@ -83694,6 +84568,7 @@ Object.assign(NODES, {
    if(a.monument) ch.push({label:' 広場の石碑を読む', go:'SETTLE_STONE'});
    if(settleCoachRunning(PC._curSettle && PC._curSettle.regionKey, a)) ch.push({label:`← ${pn}へ戻る（乗合馬車${settleCoachDays(PC._curSettle.regionKey, a)}日・${settleCoachFare(a)}GP）`, fn:()=>settleReturnToParent('coach'), go:'__travel__'});
    ch.push({label:`← ${pn}へ戻る（徒歩${a.routeDays}日）`, fn:()=>settleReturnToParent(), go:'__travel__'});
+   ch.push({label:' 住民と話す', go:'SETTLE_TALK'});   // 町へ戻るの下：下位画面から「戻る」を連打しても、町への移動を始めてしまわないように置く
    return ch;
   },
  },
@@ -83821,6 +84696,21 @@ Object.assign(NODES, {
   },
  },
 
+ SETTLE_TALK:{
+  scene:'town_village',
+  txt:()=>{
+   const a = settleCurActive();
+   const st = a ? settleStageOf(a) : 1;
+   const L = [
+    ['「ここは来たばかりでね。切り株の始末だけで毎日が終わるよ」','「寝床と火があれば、今はそれで十分だ」'],
+    ['「ようやく村らしくなってきた。みんな顔なじみだ」','「店もできたし、行商人も寄ってくれる。心強いものだよ」'],
+    ['「近ごろは、ここを出ていく人も増えたね」','「昔はもっとにぎやかだった。広場の声も、少なくなったものだ」'],
+    ['「残ったのは、ここを離れられない者ばかりさ」','「それでも、この土地が好きでね。最後まで見届けるつもりだ」'],
+   ][st];
+   return `<span style="color:#f0ece0">${a?a.name:''}</span><br><br><span style="color:#c0b098">近くにいた住民に声をかけた。</span><br><br><span style="color:#e8e4d8">${L[Math.floor(Math.random()*L.length)]}</span>`;
+  },
+  choices:()=>[{label:' もう少し話す', go:'SETTLE_TALK'},{label:'← 広場に戻る', go:'SETTLE_PLAZA'}],
+ },
  SETTLE_STONE:{
   scene:'town_village',
   txt:()=>{ const a = settleCurActive(); return `<span style="color:#f0ece0">${a?a.name:''} ── 石碑</span><br><br>` + (a && a.monument ? settleStoneHtml(a.monument, false, a.parentId) : ''); },
@@ -84187,6 +85077,7 @@ Object.assign(NODES, {
    <button onclick="dbg(()=>{document.getElementById('debug-panel').style.display='none';if(!PC.background||PC.background.motiveTag!=='family'){showSaveToast('PCの動機がfamilyタグではありません');return;}PC.town=PC._startTown;updateHUD();giveFamilyMoney(PC._startTown);})" class="dbg-btn" style="border-color:#aa4444;color:#ff8888">family：出発地で実家イベントを強制確認</button>
    <button onclick="dbg(()=>{document.getElementById('debug-panel').style.display='none';const c=(PC._fiefCharters||[])[0];if(c){PC.properties[c.fiefId].population=850;_updateNobilityTitle();updateHUD();showSaveToast('先頭の領地の領民を850人に設定・称号を再計算：'+(PC._nobilityTitle||'なし'));}else{showSaveToast('先に領地を取得してください');}})" class="dbg-btn" style="border-color:#aa4444;color:#ff8888">先頭の領地の領民を850人にして称号チェック</button>
    <button onclick="dbg(()=>{document.getElementById('debug-panel').style.display='none';dbgForceVaineEncounter();})" class="dbg-btn" style="border-color:#443300;color:#d8c088">空虚な鎧ヴェインとの遭遇を強制発生</button>
+   <button onclick="dbg(()=>{document.getElementById('debug-panel').style.display='none';dbgLegendaryDragon();})" class="dbg-btn" style="border-color:#772211;color:#ff9966">伝説級のレッドドラゴンと戦う</button>
    <button onclick="dbg(()=>{document.getElementById('debug-panel').style.display='none';dbgForceLocalWanted('stonehiem','oldtown');})" class="dbg-btn" style="border-color:#886622;color:#ffbb55">ローカル手配犯強制遭遇（旧市街）</button>
    <button onclick="dbg(()=>{PC._localWantedBoards=null;showSaveToast('手配書をリセット（次回訪問時に再生成）')})" class="dbg-btn" style="border-color:#886622;color:#ffbb55">手配書リセット</button>
   </div>
