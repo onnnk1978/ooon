@@ -682,7 +682,7 @@ html.cmd-vertical #npc-action-btns > button{ width:100%; text-align:left; }
   <img id="title-img" src="" alt="" draggable="false" style="width:100%;display:block;object-fit:cover;max-height:200px;user-select:none">
  </div>
  <div style="font-family:'Press Start 2P',monospace;font-size:calc(var(--font-lg) + 12px);color:#f0ece0;text-align:center;letter-spacing:6px;margin:10px auto 4px;width:min(360px,90vw)">OOON</div>
- <div style="font-family:system-ui,sans-serif;font-size:calc(var(--font-sm) - 2px);color:#d8d0c0;text-align:center;margin-bottom:12px;letter-spacing:1px">ver.2026120501</div>
+ <div style="font-family:system-ui,sans-serif;font-size:calc(var(--font-sm) - 2px);color:#d8d0c0;text-align:center;margin-bottom:12px;letter-spacing:1px">ver.2026121101</div>
  <button class="title-btn" onclick="showCharGen()">▶ NEW ADVENTURE</button>
  <div id="save-slots-container" style="width:100%;max-width:320px;margin:8px 0"></div>
  <!-- 旧API互換用の非表示要素 -->
@@ -1356,8 +1356,8 @@ function payGP(gp, pc=PC){
 function payPrice(costGP, pc=PC){
  const cp_total = Math.round(costGP * 100);
  if(totalCP(pc) < cp_total) return false;
- // GP支払い → パーティNPCの信頼度-1（PCが支払う場合のみ）
- if(pc===PC && costGP>0 && (PC.party||[]).length>0) changeNPCTrust(-1);
+ // 1GP以上の支払い → パーティNPCの信頼度-1（PCが支払う場合のみ。松明・矢などSP/CP単位の少額では下げない）
+ if(pc===PC && costGP>=1 && (PC.party||[]).length>0) changeNPCTrust(-1);
 
  if(cp_total % 100 === 0){
   // GP整数単位：GPから直接引く
@@ -4617,16 +4617,103 @@ function _applyFiefYearlyPopulation(prop){
 }
 
 // ── 貴族の称号 ──
-// 地方ごとに「領民800人を超えた領地の数」を数え、1つ目=男爵／2つ目=子爵／3つ目=伯爵／4つ目以上=侯爵。
+// 地方ごとに「砦を整備して領主となった領地の数」を数え、1つ目=男爵/2つ目=子爵/3つ目=伯爵/4つ目以上=侯爵。
 // 表示する二つ名は、最も多く該当領地を持つ地方の称号を使う（同数なら先に見つかった地方を優先）
 const NOBILITY_TITLES = ['男爵', '子爵', '伯爵', '侯爵'];
+// 爵位を得るたびに贈られる装身具。身につけていると魅力+5（1つにつき）。外せば元に戻る
+// 装身具の種類は、贈られたときにプレイヤーが選ぶ。ほかの爵位で選んだ種類は選べない（4つの爵位で、4種類を1つずつ）
+const NOBLE_KINDS = ['ブローチ','首飾り','指輪','腕輪'];
+const NOBILITY_ITEMS = NOBILITY_TITLES.map(t=>({title:t}));
+const NOBILITY_ITEM_CHR = 5;
+function nobleKindOf(it){ return (PC._nobleKinds && PC._nobleKinds[it.title]) || null; }
+function nobleItemName(it){ const k = nobleKindOf(it); return `【${it.title}】の${k || '装身具'}`; }
+// まだ選ばれていない種類
+function nobleKindsLeft(){ const used = Object.values(PC._nobleKinds || {}); return NOBLE_KINDS.filter(k=>!used.includes(k)); }
+function nobleKindPickHtml(title){
+ const left = nobleKindsLeft();
+ return left.map(k=>`<button onclick="chooseNobleKind('${title}','${k}')" style="font-size:calc(var(--font-sm) - 2px);padding:4px 8px;margin:2px 4px 2px 0;background:#1a0e06;border:1px solid #8a6a2a;color:#f0e8d0;font-family:system-ui,sans-serif;cursor:pointer;border-radius:2px">${k}</button>`).join('');
+}
+function chooseNobleKind(title, kind){
+ const it = NOBILITY_ITEMS.find(x=>x.title === title);
+ if(!it || !nobleItemsOwned().includes(it) || nobleKindOf(it)) return;
+ if(!nobleKindsLeft().includes(kind)) return;
+ PC._nobleKinds = PC._nobleKinds || {};
+ PC._nobleKinds[title] = kind;
+ showSaveToast(` 【${title}】の${kind}を受け取った`);
+ try{ addLifeEvent('', `【${title}】の${kind}を授かった。`); }catch(e){}
+ document.querySelectorAll('.noble-pick-'+title).forEach(el=>{ el.innerHTML = `<span style="color:#e8d8b0">【${title}】の${kind}を受け取った。身につけると魅力が+${NOBILITY_ITEM_CHR}される。</span>`; });
+ updateHUD(); renderStatusPanel();
+}
+// いま持っている装身具：現在の爵位までの格のぶん（爵位は下がらないので、持ち物は減らない。次の世代が爵位を継げば、同じ装身具も受け継ぐ）
+function nobleItemsOwned(){
+ const idx = PC._nobilityTitle ? NOBILITY_TITLES.indexOf(PC._nobilityTitle) : -1;
+ return NOBILITY_ITEMS.filter((it,i)=>i <= idx);
+}
+function nobleItemWorn(it){ return !!(PC._nobleWorn && PC._nobleWorn[it.title]); }
+// 置いてある場所：拠点のID（なければ手元）。置き場の拠点がなくなっていたら、手元に戻る
+function nobleLocOf(it){ const l = PC._nobleLoc && PC._nobleLoc[it.title]; return (l && PC.properties && PC.properties[l]) ? l : null; }
+function nobleItemsCarried(){ return nobleItemsOwned().filter(it=>!nobleLocOf(it)); }
+// 装身具を1つでも身につけている間だけ、爵位がステータスに表示される
+function nobleDisplayTitle(){
+ // 身につけている装身具のうち最高位の爵位を表示する
+ const worn = nobleItemsCarried().filter(nobleItemWorn);
+ if(!worn.length) return '';
+ return worn.reduce((m,it)=>NOBILITY_TITLES.indexOf(it.title) > NOBILITY_TITLES.indexOf(m.title) ? it : m).title;
+}
+// 外した装身具を拠点に置く／引き出す
+function nobleStoreAt(title, propId){
+ const it = NOBILITY_ITEMS.find(x=>x.title === title);
+ if(!it || !nobleItemsOwned().includes(it) || !nobleKindOf(it) || nobleLocOf(it) || !PC.properties?.[propId]) return;
+ if(nobleItemWorn(it)){ PC._nobleWorn[title] = false; PC.chr = Math.max(1, (PC.chr||0) - NOBILITY_ITEM_CHR); }
+ PC._nobleLoc = PC._nobleLoc || {};
+ PC._nobleLoc[title] = propId;
+ showSaveToast(` ${nobleItemName(it)}を預けた`);
+ updateHUD();
+}
+function nobleTakeFrom(title, propId){
+ const it = NOBILITY_ITEMS.find(x=>x.title === title);
+ if(!it || PC._nobleLoc?.[title] !== propId) return;
+ delete PC._nobleLoc[title];
+ showSaveToast(` ${nobleItemName(it)}を引き出した`);
+ updateHUD();
+}
+function propertyStorageNoble(propId){
+ const story = document.getElementById('story');
+ const here = nobleItemsOwned().filter(it=>nobleKindOf(it) && PC._nobleLoc?.[it.title] === propId && nobleLocOf(it));
+ const carried = nobleItemsCarried().filter(it=>nobleKindOf(it));
+ story.innerHTML = ` <span style="color:#f0ece0">装身具の保管</span><br><br>`
+  +`<span style="color:#c0b098">ここに置いてある装身具：${here.map(nobleItemName).join('、') || 'なし'}</span><br>`
+  +`<span style="color:#c0b098">手元にある装身具：${carried.map(it=>nobleItemName(it)+(nobleItemWorn(it)?'（身につけている）':'')).join('、') || 'なし'}</span>`;
+ const choices = [];
+ carried.forEach(it=>choices.push({label:`▼ 預ける：${nobleItemName(it)}${nobleItemWorn(it)?'（外して預ける）':''}`, fn:()=>{ nobleStoreAt(it.title, propId); propertyStorageNoble(propId); }}));
+ here.forEach(it=>choices.push({label:`▲ 引き出す：${nobleItemName(it)}`, fn:()=>{ nobleTakeFrom(it.title, propId); propertyStorageNoble(propId); }}));
+ choices.push({label:'← アイテム保管に戻る', fn:()=>propertyStorageItems(propId)});
+ renderChoices(choices);
+}
+function wearNobleItem(title){
+ const it = NOBILITY_ITEMS.find(x=>x.title === title);
+ if(!it || !nobleItemsCarried().includes(it) || !nobleKindOf(it) || nobleItemWorn(it)) return;
+ PC._nobleWorn = PC._nobleWorn || {};
+ PC._nobleWorn[title] = true;
+ PC.chr = (PC.chr||0) + NOBILITY_ITEM_CHR;
+ showSaveToast(` ${nobleItemName(it)}を身につけた。魅力 +${NOBILITY_ITEM_CHR}`);
+ updateHUD(); renderStatusPanel();
+}
+function removeNobleItem(title){
+ const it = NOBILITY_ITEMS.find(x=>x.title === title);
+ if(!it || !nobleItemWorn(it)) return;
+ PC._nobleWorn[title] = false;
+ PC.chr = Math.max(1, (PC.chr||0) - NOBILITY_ITEM_CHR);
+ showSaveToast(` ${nobleItemName(it)}を外した。魅力 -${NOBILITY_ITEM_CHR}`);
+ updateHUD(); renderStatusPanel();
+}
 
 // 現在の所有状況から、表示すべき称号（地方・段階）を算出する
 function _computeNobilityTitle(){
  const regionCounts = {};
  (PC._fiefCharters||[]).forEach(c=>{
-  const p = PC.properties?.[c.fiefId];
-  if((p?.population||0) > 800){
+  // 砦を整備して領主として住み着いた（拠点を得た）領地を数える。領民の数は問わない
+  if(c.improved && PC.properties?.[c.fiefId]){
    regionCounts[c.regionKey] = (regionCounts[c.regionKey]||0) + 1;
   }
  });
@@ -4639,7 +4726,61 @@ function _computeNobilityTitle(){
  return { title: NOBILITY_TITLES[tierIdx], regionKey: bestRegion, count: bestCount };
 }
 
+// ── 爵位の装身具を身につけている間、爵位を授与された地方の町の人々が、少し態度を変える（セリフだけ）──
+// {I}＝身につけている最高位の装身具、{T}＝その爵位、{G}＝授与元（王国／その地方を治める公爵）。位は男爵・子爵・伯爵・侯爵の順。
+const NOBLE_REACT = {
+ guard:[
+  '衛兵がふと、あなたの{I}に目を留めた。「その品は……{G}に認められた御方ですか。失礼しました、どうぞ」　少しだけ姿勢が正された。',
+  '衛兵が{I}に気づき、慌てて敬礼した。「{T}様とは知らず、ご無礼を。何かあれば、いつでもお申し付けください」',
+  '衛兵たちが道を空け、深々と頭を下げた。「{T}閣下、お勤めご苦労様にございます」',
+  '衛兵が駆け寄り、直立不動で敬礼した。「{G}に認められし{T}閣下！　どうぞ、お通りください」',
+ ],
+ merchant:[
+  '露店の商人が、揉み手で声をかけてきた。「旦那、その{I}は本物ですね。いやあ、いい品をお持ちだ」',
+  '商人が{I}にちらりと目をやり、態度を改めた。「{T}様でしたか。どうぞごゆっくり。……お安くしたい気持ちは山々なのですが」',
+  '商人は店先から飛び出し、深々と頭を下げた。「{T}閣下のお目に留まるとは光栄です。どうか、ご贔屓に」',
+  '商人たちが一斉に口をつぐみ、道を空けた。「あれが{T}閣下か……」と、誰かが囁いた。',
+ ],
+ folk:[
+  '通りがかりの町人が、あなたの{I}を見て目を丸くした。「お貴族様かい？　こんな町に、珍しいね」',
+  '町人が帽子を取り、遠巻きに会釈した。「{T}様だ……」　声を潜めて、そそくさと行ってしまった。',
+  '子供が{I}を指さし、母親が慌ててその手を下ろさせた。「いけません。{T}閣下ですよ」',
+  '広場の人々が、さざ波のように道を空けていく。声をかけてくる者は、誰もいない。',
+ ],
+ keeper:[
+  '店主が{I}にちらりと目をやり、声を落とした。「いつもよりいい酒を出しましょうか、旦那」',
+  '店主が声を落とした。「{T}様がうちの店に……。奥の静かな席をどうぞ」',
+  '酒場がふっと静かになった。店主が自ら杯を運んでくる。「{T}閣下、ようこそ」',
+  '客たちが居住まいを正し、誰かが小声で囁いた。「{G}に認められた{T}閣下だ」　店主は深々と頭を下げた。',
+ ],
+};
+function nobleWornTopItem(){
+ const worn = nobleItemsCarried().filter(nobleItemWorn);
+ if(!worn.length) return null;
+ return worn.reduce((m,it)=>NOBILITY_TITLES.indexOf(it.title) > NOBILITY_TITLES.indexOf(m.title) ? it : m);
+}
+// 反応する位（0=男爵〜3=侯爵）。身につけていない／爵位を授かった地方の町でなければ -1
+function nobleReactTier(townId){
+ const it = nobleWornTopItem();
+ if(!it) return -1;
+ const best = _computeNobilityTitle();
+ if(!best || getRegionKey(townId) !== best.regionKey) return -1;
+ return NOBILITY_TITLES.indexOf(it.title);
+}
+function nobleReactLine(kind, townId){
+ const tier = nobleReactTier(townId);
+ if(tier < 0) return null;
+ const it = nobleWornTopItem(), best = _computeNobilityTitle();
+ const pool = NOBLE_REACT[kind];
+ return pool[tier].replace(/\{I\}/g, nobleItemName(it)).replace(/\{T\}/g, it.title).replace(/\{G\}/g, _nobilityGrantor(best.regionKey));
+}
 // 称号を再計算し、以前より格が上がっていればその旨のフレーバーHTMLを返す（変化がなければnull）
+// 爵位を授ける主。カザーヌ地方は王国、他の地方はその地方を治める公爵
+function _nobilityGrantor(regionKey){
+ if(regionKey === 'khazan_region') return '王国';
+ const nm = HERO_REGIONS[regionKey]?.name || '';
+ return nm ? `${nm}を治める公爵` : 'その地を治める公爵';
+}
 function _updateNobilityTitle(){
  const result = _computeNobilityTitle();
  const newTitle = result?.title || null;
@@ -4648,10 +4789,12 @@ function _updateNobilityTitle(){
  const newIdx = newTitle ? NOBILITY_TITLES.indexOf(newTitle) : -1;
  if(newIdx <= prevIdx) return null; // 一度得た称号は格下げしない。現在以下の格ならそのまま据え置く
  PC._nobilityTitle = newTitle;
+ const _gift = NOBILITY_ITEMS.filter((it,i)=>i > prevIdx && i <= newIdx).map(nobleItemName);
  const region = HERO_REGIONS[result.regionKey];
- addLifeEvent('', `${region?region.name:'その地方'}にて領地${result.count}つが領民800人を超える繁栄を成し遂げ、${newTitle}として認められた。`);
+ addLifeEvent('', `${region?region.name:'その地方'}にて領地${result.count}つを治める領主となり、${_nobilityGrantor(result.regionKey)}から${newTitle}として認められた。証として${_gift.join('、')}を贈られた。`);
  return `<div style="border:2px solid var(--gold);border-radius:4px;padding:10px;margin-top:8px;background:#1a1408">
-  <div style="color:#ffe0a0;font-size:var(--font-sm)"> 領地の繁栄が王国に認められ、あなたは「${newTitle}」の称号を授かった。</div>
+  <div style="color:#ffe0a0;font-size:var(--font-sm)"> 領地を治める領主として${_nobilityGrantor(result.regionKey)}に認められ、あなたは「${newTitle}」の称号を授かった。</div>
+  ${_gift.length ? NOBILITY_ITEMS.filter((it,i)=>i > prevIdx && i <= newIdx).map(it=>`<div class="noble-pick-${it.title}" style="color:#e8d8b0;font-size:var(--font-sm);margin-top:6px"> 証として、【${it.title}】の装身具を贈られた。種類を選んでください（身につけると魅力が+${NOBILITY_ITEM_CHR}される）。<br>${nobleKindPickHtml(it.title)}</div>`).join('') : ''}
  </div>`;
 }
 
@@ -4671,6 +4814,83 @@ function _fiefTrustRank(trust){
  if(trust >= 20) return { label:'反抗的・挑戦的', taxMult:0.5, unrest:false };
  return             { label:'動乱・不穏',       taxMult:0,   unrest:true };
 }
+// ── 家令（領地の拠点に置く留守番の役割）──
+// 領主（PC）が領地を空けるときは、留守番のうち1人を家令に任じて置く必要がある。
+// 家令のいないまま、領主が一定の日数（30日）を超えて領地を空けると、領民の信頼度が月ごとに大きく下がる。
+// 家令の指名：prop.stewardId（留守番の_npcId）。遠征に出た・引き取られた・亡くなった者は、家令として数えない。
+const FIEF_STEWARD_GRACE_DAYS = 30;
+const FIEF_STEWARD_MONTH_PENALTY = 10;   // 家令がいないまま領主が不在の1か月ごとの信頼度の低下
+const FIEF_STEWARD_PENALTY_CAP = 60;
+function fiefStewardOf(prop){
+ if(!prop || !prop.stewardId) return null;
+ return (prop.caretakers || []).find(n=>n._npcId === prop.stewardId && (n.con == null || n.con > 0)) || null;
+}
+function fiefStewardPlazaHtml(prop){
+ if(!prop || prop.population == null) return '';
+ const st = fiefStewardOf(prop);
+ return `<br><span style="color:${st ? '#c8b8a0' : '#e0a090'};font-size:calc(var(--font-sm) - 1px)">${st ? `家令：${st.name}` : '家令がいない（領地を空けるなら、留守番から家令を置こう）'}</span>`;
+}
+// 領地の広場に着いたとき、前回から空けていた日数を調べ、家令がいなければ信頼度を下げる
+function _applyFiefStewardGap(prop){
+ const now = GAME_TIME.totalDays;
+ if(prop.lastPresentDay == null){ prop.lastPresentDay = now; return null; }   // 初めて（古いセーブも）：咎めない
+ const away = now - prop.lastPresentDay;
+ prop.lastPresentDay = now;
+ if(away < FIEF_STEWARD_GRACE_DAYS || fiefStewardOf(prop)) return null;
+ const months = Math.floor(away / 30);
+ const pts = Math.min(FIEF_STEWARD_PENALTY_CAP, months * FIEF_STEWARD_MONTH_PENALTY);
+ const before = prop.trust != null ? prop.trust : 50;
+ prop.trust = Math.max(0, before - pts);
+ prop._stewardPenalty = Math.min(FIEF_STEWARD_PENALTY_CAP, (prop._stewardPenalty || 0) + pts);   // 年の見直しでも、しばらく響く
+ const rank = _fiefTrustRank(prop.trust);
+ prop.ledger = prop.ledger || [];
+ prop.ledger.unshift({ type:'trust', year:daysToDate(now).year, before, after:prop.trust, rankLabel:rank.label });
+ if(prop.ledger.length > 200) prop.ledger.length = 200;
+ return `<div style="border:1px solid #804030;border-radius:4px;padding:8px;margin-top:8px">
+  <span style="color:#e0b0a0">家令を置かないまま領地を長く空けたため、領民たちの動揺が広がった。領民の信頼度が大きく下がった：${before} → ${prop.trust}（${rank.label}）</span>
+ </div>`;
+}
+// 家令のいないまま領地を出ようとしたとき、確かめる
+function fiefStewardGateOk(townKey){
+ const c = getFiefCharterByAnchor(townKey);
+ const prop = c && PC.properties && PC.properties[c.fiefId];
+ if(!prop || fiefStewardOf(prop)) return true;
+ if(PC._stewardLeaveOk === c.fiefId){ PC._stewardLeaveOk = null; return true; }
+ return false;
+}
+function fiefStewardGateById(fiefId, retry){
+ const c = getFiefCharter(fiefId);
+ if(!c) return true;
+ const key = fiefKeyOf(c);
+ if(fiefStewardGateOk(key)) return true;
+ fiefStewardWarn(key, retry);
+ return false;
+}
+function fiefStewardWarn(townKey, proceed){
+ const c = getFiefCharterByAnchor(townKey);
+ const fiefId = c.fiefId;
+ const story = document.getElementById('story');
+ story.innerHTML = ` <span style="color:#f0ece0">${fiefDisplayName(c)}</span><br><br>`
+  + `<span style="color:#e0b0a0">家令がいない。</span><br><br>`
+  + `<span style="color:#c8b8a0">領主が領地を空けるときは、留守番のうち1人を家令に任じて置く必要がある。このまま出発すると、領民たちが不安になり、信頼度が大きく下がるだろう。</span>`;
+ renderChoices([
+  {label:' 留守番を整える（家令を置く）', fn:()=>propertyManageCaretakers(fiefId)},
+  {label:' このまま領地を空ける', fn:()=>{ PC._stewardLeaveOk = fiefId; proceed(); }},
+  {label:'← 広場に戻る', fn:()=>showFiefPlaza(townKey)},
+ ]);
+}
+// 家令の任命
+function propertyStewardAppoint(townId){
+ const prop = PC.properties[townId];
+ const story = document.getElementById('story');
+ const cand = (prop.caretakers || []).filter(n=>n._restUntil == null);
+ story.innerHTML = ` <span style="color:#f0ece0">${propName(townId)}</span><br><br><b> 家令を任じる</b><br><br>`
+  + `<span style="color:#c0b098">領地を預かる留守番を1人選ぶ。家令がいれば、領主が領地を空けても領民は動揺しない。</span>`;
+ renderChoices([
+  ...cand.map(n=>({label:` ${n.name}を家令にする`, fn:()=>{ prop.stewardId = n._npcId; showSaveToast(` ${n.name}を家令に任じた`); propertyManageCaretakers(townId); }})),
+  {label:'← 留守番の管理に戻る', fn:()=>propertyManageCaretakers(townId)},
+ ]);
+}
 function _applyFiefYearlyTrust(prop){
  const nowYear = daysToDate(GAME_TIME.totalDays).year;
  if(prop.lastTrustCheckYear == null){
@@ -4679,7 +4899,7 @@ function _applyFiefYearlyTrust(prop){
    const facilityPts = _fiefFacilityPoints(prop);
    const base = (PC.chr||0) + (PC.lk||0) + (PC.iq||0);
    const rnd = Math.random()*101; // 0〜100
-   prop.trust = Math.round((base + facilityPts + rnd) / 4);
+   prop.trust = Math.max(0, Math.min(100, Math.round((base + facilityPts + rnd) / 4) + fiefWildTrustAdj(prop)));
   }
   return null;
  }
@@ -4689,7 +4909,8 @@ function _applyFiefYearlyTrust(prop){
  const facilityPts = _fiefFacilityPoints(prop);
  const base = (PC.chr||0) + (PC.lk||0) + (PC.iq||0);
  const rnd = Math.random()*101;
- prop.trust = Math.round((base + facilityPts + rnd) / 4);
+ prop.trust = Math.max(0, Math.min(100, Math.round((base + facilityPts + rnd) / 4) + fiefWildTrustAdj(prop) - (prop._stewardPenalty || 0)));   // 周辺の治安で±10、家令不在の影響
+ prop._stewardPenalty = Math.floor((prop._stewardPenalty || 0) / 2);   // 家令不在の影響は、年ごとに半分ずつ薄れる
  prop.lastTrustCheckYear = nowYear;
  const rank = _fiefTrustRank(prop.trust);
  prop.ledger = prop.ledger||[];
@@ -4716,6 +4937,7 @@ function _applyFiefMonthlyTax(prop){
  prop.ledger = prop.ledger||[];
  prop.storage = prop.storage||{ gold:0, sp:0, cp:0, weapons:[], armors:[], jewels:[], torches:0 };
  let totalGain = 0, totalUpkeep = 0, totalTribute = 0, totalUnrestLoss = 0;
+ const _wildMult = fiefWildTaxMult(prop);   // 周辺の治安による税収の倍率
  for(let i=0; i<monthsElapsed; i++){
   const monthKey = prop.lastTaxMonthKey + i + 1;
   const y = Math.floor((monthKey-1)/12);
@@ -4736,7 +4958,7 @@ function _applyFiefMonthlyTax(prop){
   }
 
   const taxBase = pop * 1;
-  const tax = Math.round(taxBase * rank.taxMult);
+  const tax = Math.round(taxBase * rank.taxMult * _wildMult);
   const upkeep = Math.round(tax*0.50);
   const tribute = Math.round(tax*0.45);
   const gain = Math.max(0, tax - upkeep - tribute); // 残り5%相当（丸め誤差はここで吸収）
@@ -4841,7 +5063,22 @@ function renameFief(townId){
 function fiefIdForAnchor(anchorTownId){ return 'fief_' + anchorTownId; }
 function isFiefId(id){ return typeof id === 'string' && id.startsWith('fief_'); }
 function getFiefCharter(fiefId){ return (PC._fiefCharters||[]).find(c=>c.fiefId===fiefId); }
-function getFiefCharterByAnchor(anchorTownId){ return (PC._fiefCharters||[]).find(c=>c.anchorTownId===anchorTownId); }
+// 領地の「鍵」：基点の町の領地は基点の町のID（従来どおり）、隣の領地（分領）は固有の鍵（fiefKey）。
+// 領地の画面は、この鍵を「townId」として渡して動く。既存セーブの領地は fiefKey を持たず、基点の町のIDがそのまま鍵になる
+function fiefKeyOf(c){ return c ? (c.fiefKey || c.anchorTownId) : null; }
+function getFiefCharterByAnchor(key){ return (PC._fiefCharters||[]).find(c=>fiefKeyOf(c)===key); }
+// 鍵から、実在する基点の町のIDを返す（分領でも、地方や町の判定に使う基点の町は同じ）
+function fiefRealTown(key){ const c = getFiefCharterByAnchor(key); return c ? c.anchorTownId : key; }
+// 指定した領地の隣に築かれた領地（分領）
+function fiefNeighbors(fiefId){ return (PC._fiefCharters||[]).filter(c=>c.viaFiefId === fiefId); }
+// 新しい領地の識別名：既存の識別名とぶつからないようにする（既存の領地の識別名は変えない）
+function fiefNewIdFor(anchorTownId){
+ const base = fiefIdForAnchor(anchorTownId);
+ if(!getFiefCharter(base)) return base;
+ let n = 2; while(getFiefCharter(base + '_n' + n)) n++;
+ return base + '_n' + n;
+}
+function fiefDisplayName(c){ return (c && PC.properties?.[c.fiefId]?.fiefName) || '領地'; }
 
 // 旧形式（PC._fiefCharter単数・PC.properties.fief）のデータが残っていれば新形式に変換する。
 // セーブ読み込み時だけでなく、更新をまたいでリロードせずに遊び続けているセッションでも
@@ -4900,7 +5137,8 @@ function showRegionalPalace(townId){
   const ownedRegion = HERO_REGIONS[c.regionKey];
   const anchorName = (TOWNS[c.anchorTownId]||{name:c.anchorTownId}).name;
   const popText = p?.population != null ? `・領民${p.population}人` : '';
-  return `${p?.fiefName||'名もなき領地'}（${ownedRegion?ownedRegion.name:'ある地方'}／${anchorName}より${c.anchorDays}日${popText}）`;
+  const whereText = c.viaFiefId ? `${fiefDisplayName(getFiefCharter(c.viaFiefId))}の隣・${c.neighborDays}日` : `${anchorName}より${c.anchorDays}日`;
+  return `${p?.fiefName||'名もなき領地'}（${ownedRegion?ownedRegion.name:'ある地方'}／${whereText}${popText}）`;
  }).join('、');
 
  let body;
@@ -4933,28 +5171,37 @@ function showRegionalPalace(townId){
 // 領地の位置を選ぶ：地方内のどこかの町・集落から15〜20日の地点となる
 function showFiefLocationSelect(townId, regionKey, price){
  const region = HERO_REGIONS[regionKey];
+ // 隣に居を構えられるのは、同じ地方で、すでに整備を終えて領主として住んでいる領地
+ const _nbBases = (PC._fiefCharters||[]).filter(c=>c.regionKey === regionKey && c.improved && PC.properties?.[c.fiefId]);
  const story = document.getElementById('story');
  story.innerHTML = ` <span style="color:#e0d8c8">${(TOWNS[townId]||{}).name || townId} 庁舎・宮殿</span><br><br>`
   +`<b> 領地の位置を選ぶ</b><br><br>`
-  +`<span style="color:#c8b8a0">領地は${region.name}のいずれかの町・集落から15〜20日ほど離れた地に定められる。基点となる町・集落を選んでください。</span>`;
+  +`<span style="color:#c8b8a0">領地は${region.name}のいずれかの町・集落から15〜20日ほど離れた地に定められる。基点となる町・集落を選んでください。</span>`
+  +(_nbBases.length ? `<br><span style="color:#c8b8a0">すでに整えた領地の隣（そこから15〜20日）に、居を構えることもできる。ただし、その領地を通って行き来することになる。</span>` : '');
  renderChoices([
-  ...region.towns.map(t=>({
+  ...region.towns.filter(t=>!getFiefCharterByAnchor(t)).map(t=>({
    label:`${(TOWNS[t]||{name:t}).name}から`,
    fn:()=>showFiefLocationConfirm(townId, regionKey, price, t),
+  })),
+  ..._nbBases.map(c=>({
+   label:`${fiefDisplayName(c)}から`,
+   fn:()=>showFiefLocationConfirm(townId, regionKey, price, c.anchorTownId, c.fiefId),
   })),
   {label:'← 戻る', fn:()=>showRegionalPalace(townId)},
  ]);
 }
 
 // 距離を確定し、最終確認を行う
-function showFiefLocationConfirm(townId, regionKey, price, anchorTownId){
+function showFiefLocationConfirm(townId, regionKey, price, anchorTownId, viaFiefId){
  const region = HERO_REGIONS[regionKey];
  const days = 15 + Math.floor(Math.random()*6); // 15〜20日
- const anchorName = (TOWNS[anchorTownId]||{name:anchorTownId}).name;
+ const viaCharter = viaFiefId ? getFiefCharter(viaFiefId) : null;
+ const viaName = viaCharter ? fiefDisplayName(viaCharter) : '';
+ const anchorName = viaCharter ? `${viaName}の隣` : (TOWNS[anchorTownId]||{name:anchorTownId}).name;
  const story = document.getElementById('story');
  story.innerHTML = ` <span style="color:#e0d8c8">${(TOWNS[townId]||{}).name || townId} 庁舎・宮殿</span><br><br>`
-  +`<span style="color:#e8e0d0">役人が地図を広げ、${anchorName}から${days}日ほど離れた地点に印をつけた。</span><br><br>`
-  +`<span style="color:#ffcc88">領地の位置：${anchorName}より${days}日</span><br>`
+  +`<span style="color:#e8e0d0">役人が地図を広げ、${viaCharter ? viaName : anchorName}から${days}日ほど離れた地点に印をつけた。</span><br><br>`
+  +`<span style="color:#ffcc88">領地の位置：${viaCharter ? `${viaName}より${days}日（${viaName}を通って行き来する）` : `${anchorName}より${days}日`}</span><br>`
   +`<span style="color:#ffcc88">封地免状：${price}GP</span>`;
  renderChoices([
   {label:` この位置で封地免状を授かる（${price}GP）`, fn:()=>{
@@ -4964,14 +5211,23 @@ function showFiefLocationConfirm(townId, regionKey, price, anchorTownId){
    }
    PC.gold -= price;
    PC._fiefCharters = PC._fiefCharters||[];
-   PC._fiefCharters.push({
-    fiefId: fiefIdForAnchor(anchorTownId),
+   const _newId = fiefNewIdFor(anchorTownId);
+   const _ch = {
+    fiefId: _newId,
     regionKey, townId,
     anchorTownId, anchorDays: days,
     obtainedDay: GAME_TIME.totalDays,
-   });
+   };
+   if(viaCharter){
+    // 隣の領地：必ず既存の領地を通って行き来する。町からの総日数は、既存の領地までの日数に加える
+    _ch.fiefKey = _newId.replace(/^fief_/, '');
+    _ch.viaFiefId = viaCharter.fiefId;
+    _ch.neighborDays = days;
+    _ch.anchorDays = (viaCharter.anchorDays || 0) + days;
+   }
+   PC._fiefCharters.push(_ch);
    updateHUD();
-   addLifeEvent('', `${region.name}・${anchorName}より${days}日の地に封地免状を授かった。`);
+   addLifeEvent('', viaCharter ? `${region.name}・${viaName}より${days}日の地に封地免状を授かった。` : `${region.name}・${anchorName}より${days}日の地に封地免状を授かった。`);
    showSaveToast(`封地免状を授かった（${price}GP）`);
    showRegionalPalace(townId);
   }},
@@ -5021,11 +5277,11 @@ const QUEST_LABEL_TASK_PHRASE = {
 };
 
 // 依頼達成を地方ごとに記録する
-function recordRegionQuest(townId, qtype){
+function recordRegionQuest(townId, qtype, toTownId){
  const regionKey = getRegionKey(townId);
  if(!regionKey || !QUEST_TYPE_WEIGHT[qtype]) return;
  // 地方状態システムへの反映（§6の点数表。地方内配達・護衛・討伐・賞金首のみ対象）
- applyRegionConditionQuestDelta(townId, qtype);
+ applyRegionConditionQuestDelta(townId, qtype, toTownId);
  if(!PC._regionQuestStats) PC._regionQuestStats = {};
  if(!PC._regionQuestStats[regionKey]) PC._regionQuestStats[regionKey] = {};
  const stats = PC._regionQuestStats[regionKey];
@@ -5355,7 +5611,7 @@ function _propHomeTownNode(townId){
 function _propBackAction(townId){
  if(isFiefId(townId)){
   const charter = getFiefCharter(townId);
-  const anchorTownId = charter?.anchorTownId || (PC._fiefCharters||[])[0]?.anchorTownId;
+  const anchorTownId = fiefKeyOf(charter) || fiefKeyOf((PC._fiefCharters||[])[0]);
   if(anchorTownId){ showFiefPlaza(anchorTownId); return; }
   go('TOWN_KHAZAN');
   return;
@@ -5882,7 +6138,7 @@ function _showPropertyMain(townId){
       ${_summary('墓地')}
       <div style="padding-left:14px;padding-bottom:4px">
        ${canBury ? `<button class="choice-btn" onclick="propertyBury('${townId}')">埋葬（${deadParty.length}人）</button>` : ''}
-       ${canViewGraves ? `<button class="choice-btn" onclick="propertyViewGraves('${townId}')">閲覧</button>` : ''}
+       ${canViewGraves ? `<button class="choice-btn" onclick="propertyViewGraves('${townId}')">墓参り</button>` : ''}
       </div>
      </details>` : ''}
      <details ${_isOpen('manage_records')} ontoggle="_propMenuSetOpen('manage_records', this.open)" style="margin:4px 0">
@@ -6843,6 +7099,12 @@ function propertyManageCaretakers(townId){
   }).join('、'):'なし'}</span>`;
 
  const choices = [];
+ if(isFiefId(townId)){
+  const _st = fiefStewardOf(prop);
+  story.insertAdjacentHTML('beforeend', `<br><span style="color:${_st ? '#c0b098' : '#e0a090'}">家令：${_st ? _st.name : 'いない'}</span>`);
+  if(caretakers.length) choices.push({label: _st ? ' 家令を替える' : ' 家令を任じる', fn:()=>propertyStewardAppoint(townId)});
+  if(_st) choices.push({label:' 家令を解く', fn:()=>{ prop.stewardId = null; showSaveToast(' 家令を解いた'); propertyManageCaretakers(townId); }});
+ }
  if(partyAvailable.length && caretakers.length < propCaretakerLimit(townId)) choices.push({label:' 留守番を置く',        fn:()=>propertySetCaretaker(townId)});
  if(caretakers.length)      choices.push({label:' 留守番を引き取る',    fn:()=>propertyPickupCaretaker(townId)});
  if(childReady)             choices.push({label:' 子どもを引き取る',    fn:()=>propertyPickupChild(townId)});
@@ -6996,7 +7258,7 @@ function propertyExpeditionSelectMembers(townId, selected){
   +(selected.length ? `<span style="color:#ffcc88">選択中：${selected.map(n=>n.name).join('、')}</span><br>` : '')
   +(selected.length >= caretakers.length ? `<span style="color:#c05040">⚠ 全員を送ると拠点の留守番が不在になり、盗難のリスクが生じます</span><br>` : '');
 
- const remaining = caretakers.filter(n=>!selected.includes(n) && n._restUntil == null);
+ const remaining = caretakers.filter(n=>!selected.includes(n) && n._restUntil == null && n._npcId !== prop.stewardId);   // 家令は遠征に出さない
  renderChoices([
   ...remaining.map(n=>({
    label:` ${n.name}を加える（${({warrior:'戦士',rogue:'盗賊',wizard:'魔法使い'})[n.type]||n.type}・Lv${n.level||1}）`,
@@ -8392,6 +8654,7 @@ function propertyStorageItems(townId){
   {label:' 特産品を預ける／引き出す', fn:()=>propertyStorageSpecialties(townId)},
   {label:' その他の品を預ける／引き出す', fn:()=>propertyStorageMisc(townId)},
   {label:' 松明を預ける／引き出す',   fn:()=>propertyStorageTorches(townId)},
+  ...((nobleItemsOwned().some(it=>nobleKindOf(it))) ? [{label:' 装身具（爵位の品）を預ける／引き出す', fn:()=>propertyStorageNoble(townId)}] : []),
   {label:'← 戻る',               fn:()=>propertyStorageMenu(townId)},
  ]);
 }
@@ -8770,6 +9033,10 @@ function goOtherActions(townId){
  (PC._formerCompanions||[]).filter(n=>!n._dead && n.settledTown===townId).forEach(npc=>{
   choices.push({label:` ${npc.name}の家を訪ねる`, fn:()=>visitSettledCompanion(townId, npc._npcId)});
  });
+ // 亡くなった定住先の仲間：家族がいれば、家の墓を訪ねられる
+ (PC._formerCompanions||[]).filter(n=>n._dead && n._graveHome && n._graveTown===townId && n.settledTown===townId).forEach(npc=>{
+  choices.push({label:` ${npc.name}の墓を訪ねる`, fn:()=>visitFormerGrave(townId, npc._npcId)});
+ });
  // 放浪中の者：酒場で居場所を聞いた町では、その人を探しに行ける（期限が過ぎていれば、行ってみて初めて「もう発った」と分かる）
  (PC._formerCompanions||[]).filter(n=>!n._dead && n._lastSeen && n._lastSeen.town===townId).forEach(npc=>{
   choices.push({label:` ${npc.name}を探す（酒場へ）`, fn:()=>visitRoamingCompanion(townId, npc._npcId)});
@@ -8882,9 +9149,70 @@ function giveFamilyMoney(townId){
 }
 
 // 定住したかつての仲間の家を訪ね、近況を聞く
+// 亡くなった仲間の家の墓を訪ねる（家族が墓を守っている）
+function visitFormerGrave(townId, npcId){
+ const npc = (PC._formerCompanions||[]).find(n=>n._npcId===npcId);
+ const story = document.getElementById('story');
+ if(!npc || !npc._dead || !npc._graveHome){
+  if(story) story.innerHTML = ` <span style="color:#e0d8c8">その他の行動</span><br><br><span style="color:#c0b098">訪ねてみたが、家は既に空き家になっていた……</span>`;
+  renderChoices([{label:'← 戻る', fn:()=>goOtherActions(townId)}]);
+  return;
+ }
+ const townName = (TOWNS[townId]||{}).name || townId;
+ const childAge = formerCompanionChildAge(npc);
+ const childHere = !!(npc._hasChild && npc._childName && !npc._childRecruited);
+ const spouseHere = fcIsMarriedLeaver(npc);
+ const byAge = npc._deathCause === 'age';
+ const who = (spouseHere && childHere) ? `連れ合いと、子の${npc._childName}`
+  : spouseHere ? '連れ合い' : childHere ? `子の${npc._childName}` : '';
+ let html = ` <span style="color:#e0d8c8">${npc.name}の墓（${townName}）</span><br><br>`
+  + `<span style="color:#c0b098">町外れの墓地の一角に、${npc.name}の家の墓があった。`
+  + (who ? `${who}が、墓の手入れをしているところだった。` : `人の手の入った、きれいな墓だった。`) + `</span><br><br>`
+  + `<span style="color:#c0b098">${PC.name}の顔を見ると、静かに頭を下げた。`
+  + (who ? `「${npc.name}は、${byAge?'天寿を全うして、穏やかに':'思いがけない事故で、突然'}世を去りました。生前は、あなたのことをよく話しておりました」` : '')
+  + `</span>`;
+ let gift = false;
+ const draw = ()=>{
+  if(story) story.innerHTML = html;
+  const choices = [];
+  if(who && !gift && (PC.gold||0) >= FC_VISIT_GIFT_GP){
+   choices.push({label:` 香典に${FC_VISIT_GIFT_GP}GPを包む`, fn:()=>{
+    PC.gold -= FC_VISIT_GIFT_GP; updateHUD(); gift = true;
+    addLifeEvent('', `${npc.name}の墓に参り、香典を供えた。`);
+    html += `<br><br><span style="color:#f0ece0">香典を供えると、${who}は深々と頭を下げた。</span>`;
+    draw();
+   }});
+  }
+  const grown = childHere && childAge != null && childAge >= 15;
+  if(grown){
+   if((PC.party||[]).length < 3){
+    choices.push({label:` ${npc._childName}を仲間に加える`, fn:()=>{
+     const child = _revealFormerCompanionChildStats(npc);
+     npc._childPendingStats = child;
+     const typeJa = {warrior:'戦士',rogue:'盗賊',wizard:'魔法使い'}[child.type]||child.type;
+     story.innerHTML = ` <span style="color:#e0d8c8">${npc._childName}</span><br><br>`
+      +`<span style="color:#c0b098">強さ:${child.st} 知力:${child.iq} 運:${child.lk} 体力:${child.con} 器用さ:${child.dex} 魅力:${child.chr} 素早さ:${child.spd}</span><br><br>`
+      +`<span style="color:#c0b098">${npc._childName}は、${npc.name}から受け継いだ力を活かし、${typeJa}としての道を歩むことになりそうだ。</span>`;
+     renderChoices([
+      {label:' 迎え入れる', fn:()=>_recruitFormerCompanionChild(npc, townId)},
+      {label:'← 断る', fn:()=>visitFormerGrave(townId, npcId)},
+     ]);
+    }});
+   } else if(!/いずれは/.test(html)){
+    html += `<br><br><span style="color:#c0b098">「${npc._childName}も、もう${childAge}歳になりました。いずれは、あなたのように旅に出たいと言っております」</span>`;
+    if(story) story.innerHTML = html;
+   }
+  }
+  choices.push({label:'← 戻る', fn:()=>goOtherActions(townId)});
+  renderChoices(choices);
+  if(typeof scrollToTop === 'function') scrollToTop();
+ };
+ draw();
+}
 function visitSettledCompanion(townId, npcId){
  const npc = (PC._formerCompanions||[]).find(n=>n._npcId===npcId);
  const story = document.getElementById('story');
+ if(npc && npc._dead && npc._graveHome){ visitFormerGrave(townId, npcId); return; }
  if(!npc || npc._dead){
   if(story) story.innerHTML = ` <span style="color:#e0d8c8">その他の行動</span><br><br><span style="color:#c0b098">訪ねてみたが、家は既に空き家になっていた……</span>`;
   renderChoices([{label:'← 戻る', fn:()=>goOtherActions(townId)}]);
@@ -13570,12 +13898,13 @@ function npcRecruitDesc(npc){
 function getTavernNPCs(townId){
  const today = GAME_TIME.totalDays;
  if(!PC._tavernNPCCache) PC._tavernNPCCache = {};
- const cacheKey = townId + '_' + today;
+ // 区間オフセット層：町の流出補正値を含めた人数で決める（人数が変わった日はキャッシュを分ける）
+ const npcCount = regionConditionTavernNPCCountTown(townId);
+ const cacheKey = townId + '_' + today + '_' + npcCount;
  if(PC._tavernNPCCache[cacheKey]) return PC._tavernNPCCache[cacheKey];
  const seed = townId + today;
  const rng = (()=>{ let s=seed.split('').reduce((a,c)=>a+c.charCodeAt(0),0); return ()=>(s=s*16807%2147483647)/2147483647; })();
  // 地方状態システム：住民流出度に応じて酒場の冒険者数を減らす（通常3人→悪化2人→危機的1人）
- const npcCount = regionConditionTavernNPCCount(getRegionKey(townId));
  const result = [];
  for(let i=0;i<npcCount;i++){
   const lv = rng()<0.7?1:2;
@@ -15538,19 +15867,30 @@ function settleMakeName(regionKey){
  return parts.pre[0] + parts.suf[0] + settleRandInt(2,9);
 }
 // 親町：地方内の町から抽選（直前の親町は避ける）
-function settlePickParent(regionKey){
+// 集落の起点（親）：地方の町、または同じ地方でPCが整備を終えた領地。町と領地は同じ重みで抽選する。
+// 領地が起点のときも、依頼・噂・酒場など町を前提にした仕組みは、領地の基点の町を「親町」として使う（parentId）。
+// 行き来だけは領地の広場から行う（parentFiefId）
+function settlePickParent(regionKey, noFief){
  const towns = REGIONS[regionKey] || [];
+ const fiefs = noFief ? [] : (PC._fiefCharters||[]).filter(c=>c.regionKey === regionKey && c.improved && PC.properties?.[c.fiefId]);
+ const cands = towns.map(t=>({ key:t, parentId:t, parentFiefId:null }))
+  .concat(fiefs.map(c=>({ key:c.fiefId, parentId:c.anchorTownId, parentFiefId:c.fiefId })));
  const last = PC._settlements[regionKey].lastParentId;
- const pool = towns.filter(t=>t !== last);
- const src = pool.length ? pool : towns;
+ const pool = cands.filter(x=>x.key !== last);
+ const src = pool.length ? pool : cands;
  return src[Math.floor(Math.random()*src.length)];
 }
+// 集落・廃墟の起点が、いまPCの持つ整備済みの領地なら、その領地のID（なければnull）
+// 集落から戻る先の名前（領地が起点なら領地の名前、そうでなければ親町）
+function settleParentLabel(cs, parentId){ const fc = cs && cs.fromFief ? getFiefCharter(cs.fromFief) : null; return fc ? fiefDisplayName(fc) : (TOWNS[parentId]||{name:''}).name; }
+function settleFiefOf(o){ return (o && o.parentFiefId && getFiefCharter(o.parentFiefId) && PC.properties?.[o.parentFiefId]) ? o.parentFiefId : null; }
 function settleMakeActive(regionKey, ageYears){
  const now = GAME_TIME.totalDays;
- const parentId = settlePickParent(regionKey);
- PC._settlements[regionKey].lastParentId = parentId;
+ const _pp = settlePickParent(regionKey);
+ const parentId = _pp.parentId;
+ PC._settlements[regionKey].lastParentId = _pp.key;
  const a = {
-  name: settleMakeName(regionKey), parentId,
+  name: settleMakeName(regionKey), parentId, parentFiefId:_pp.parentFiefId,
   bornDay: now - Math.floor(ageYears*360), life: settleRandInt(90, 100), bias: 0,
   routeDays: settleRandInt(5, 12), peakVillage: ageYears >= 10, rumor:{},
  };
@@ -15584,7 +15924,7 @@ function settleInitStartWorld(){
   r.history.push({ name, bornYear:bornY, diedYear:settleYearOf(died) });
   const lair = settleNewLair(now);
   lair.nextRespawnDay = now + Math.floor(settleRand(0, 400));
-  r.ruins.push({ name, parentId:settlePickParent(k), routeDays:settleRandInt(5,12),
+  r.ruins.push({ name, parentId:settlePickParent(k, true).parentId, routeDays:settleRandInt(5,12),
    scale: Math.random()<0.6 ? 'large' : 'small', diedDay:died, bornYear:bornY, lair, rumorShown:3 });
   const _ru = r.ruins[r.ruins.length-1];
   if(_ru.scale === 'large') _ru.monument = settleMakeMonument(bornY, 10, died);
@@ -15630,7 +15970,7 @@ function settleDie(regionKey){
  if(a.peakVillage && !a.monument) a.monument = settleMakeMonument(bornY, 10);
  r.history.push({ name:a.name, bornYear:bornY, diedYear:settleYearOf(now) });
  if(r.history.length > 20) r.history.shift();
- r.ruins.unshift({ name:a.name, parentId:a.parentId, routeDays:a.routeDays,
+ r.ruins.unshift({ name:a.name, parentId:a.parentId, parentFiefId:a.parentFiefId||null, routeDays:a.routeDays,
   scale: a.peakVillage ? 'large' : 'small', diedDay:now, bornYear:bornY, lair:settleNewLair(now), rumorShown:0, monument:a.monument||null });
  r.active = null;
  settleCancelQuestsOf(a.name);
@@ -15763,6 +16103,20 @@ function travelToSettlementCoach(regionKey, name, fromTownId){
  const from = (TOWNS[fromTownId]||{name:fromTownId}).name;
  _settleTravelAnim(from, name, settleCoachDays(regionKey, a), ()=>settleArrive(regionKey, name, fromTownId, true), fromTownId, fare);
 }
+// 領地の広場から、起点を領地とする集落・廃墟へ向かう
+function travelToSettlementFromFief(regionKey, name, fiefId){
+ if(!fiefStewardGateById(fiefId, ()=>travelToSettlementFromFief(regionKey, name, fiefId))) return;
+ const c = getFiefCharter(fiefId); if(!c) return;
+ const fromTownId = c.anchorTownId;
+ if(troupeTravelGate(fromTownId, 'walk')) return;
+ const r = ensureSettlements()[regionKey];
+ const a = (r.active && r.active.name === name) ? r.active : null;
+ const ru = a ? null : r.ruins.find(x=>x.name === name);
+ const days = (a || ru || {}).routeDays || 0;
+ if(!days) return;
+ const label = ru ? `${name}の廃墟` : name;
+ _settleTravelAnim(fiefDisplayName(c), label, days, ()=>settleArrive(regionKey, name, fromTownId, !!ru ? false : true, fiefId), fromTownId);
+}
 function travelToSettlement(regionKey, name, fromTownId){
  if(troupeTravelGate(fromTownId, 'walk')) return;
  const r = ensureSettlements()[regionKey];
@@ -15775,18 +16129,18 @@ function travelToSettlement(regionKey, name, fromTownId){
  _settleTravelAnim(from, label, days, ()=>settleArrive(regionKey, name, fromTownId, !!ru ? false : true), fromTownId);
 }
 // 到着：目的地が既に無くなっていれば廃墟の入口に着いたことにする
-function settleArrive(regionKey, name, fromTownId, expectedActive){
+function settleArrive(regionKey, name, fromTownId, expectedActive, fromFiefId){
  ensureSettlements();
  checkSettlementTick();
  const r = PC._settlements[regionKey];
  if(r.active && r.active.name === name){
-  PC._curSettle = { regionKey, kind:'active', name, parentId:fromTownId, routeDays:r.active.routeDays };
+  PC._curSettle = { regionKey, kind:'active', name, parentId:fromTownId, routeDays:r.active.routeDays, fromFief:fromFiefId||null };
   go('SETTLE_PLAZA');
   return;
  }
  const ru = r.ruins.find(x=>x.name === name) || r.ruins[0];
  if(!ru){ go('TOWN_'+fromTownId.toUpperCase()); return; }
- PC._curSettle = { regionKey, kind:'ruin', name:ru.name, parentId:fromTownId, fresh: !!expectedActive, routeDays:ru.routeDays };
+ PC._curSettle = { regionKey, kind:'ruin', name:ru.name, parentId:fromTownId, fresh: !!expectedActive, routeDays:ru.routeDays, fromFief:fromFiefId||null };
  go('SRUIN_GATE');
 }
 function settleReturnToParent(method){
@@ -15803,18 +16157,21 @@ function settleReturnToParent(method){
  const parentId = cs.parentId;
  const obj = settleCurActive() || settleCurRuin();
  const days = (obj && obj.routeDays) || cs.routeDays || 6;
- const to = (TOWNS[parentId]||{name:parentId}).name;
+ // 領地が起点の集落からは、領地の広場へ戻る
+ const _fc = cs.fromFief ? getFiefCharter(cs.fromFief) : null;
+ const to = _fc ? fiefDisplayName(_fc) : (TOWNS[parentId]||{name:parentId}).name;
  const label = cs.kind === 'ruin' ? `${cs.name}の廃墟` : cs.name;
- if(!days){ PC._curSettle = null; go('TOWN_'+parentId.toUpperCase()); return; }
+ const _back = ()=>{ if(_fc) showFiefPlaza(fiefKeyOf(_fc)); else go('TOWN_'+parentId.toUpperCase()); };
+ if(!days){ PC._curSettle = null; _back(); return; }
  let _fare = null;
- if(method === 'coach' && cs.kind === 'active' && obj && settleCoachRunning(cs.regionKey, obj)){
+ if(method === 'coach' && !_fc && cs.kind === 'active' && obj && settleCoachRunning(cs.regionKey, obj)){
   _fare = settleCoachFare(obj);
   if(totalCP(PC) < _fare*100){ alert('所持金が足りない！'); PC._curSettle = cs; return; }
   payPrice(_fare, PC); updateHUD();
  }
  PC._curSettle = null;
  const _days = _fare != null ? settleCoachDays(cs.regionKey, obj) : days;
- _settleTravelAnim(label, to, _days, ()=>go('TOWN_'+parentId.toUpperCase()), parentId, _fare);
+ _settleTravelAnim(label, to, _days, _back, parentId, _fare);
 }
 // 町の旅メニュー用：この町を親町とする集落／廃墟への選択肢
 function settleTravelChoices(fromId){
@@ -15822,11 +16179,11 @@ function settleTravelChoices(fromId){
  const out = [];
  REGION_CONDITION_SCOPE.forEach(k=>{
   const r = S[k];
-  if(r.active && r.active.parentId === fromId){
+  if(r.active && r.active.parentId === fromId && !settleFiefOf(r.active)){
    out.push({ label:` ${r.active.name}へ 徒歩（${r.active.routeDays}日）`, fn:()=>travelToSettlement(k, r.active.name, fromId), go:'__travel__' });
    if(settleCoachRunning(k, r.active)) out.push({ label:` ${r.active.name}へ 乗合馬車（${settleCoachDays(k, r.active)}日・${settleCoachFare(r.active)}GP）`, fn:()=>travelToSettlementCoach(k, r.active.name, fromId), go:'__travel__' });
   }
-  r.ruins.filter(x=>x.parentId === fromId).forEach(ru=>{
+  r.ruins.filter(x=>x.parentId === fromId && !settleFiefOf(x)).forEach(ru=>{
    out.push({ label:` ${ru.name}の廃墟へ 徒歩（${ru.routeDays}日）`, fn:()=>travelToSettlement(k, ru.name, fromId), go:'__travel__' });
   });
  });
@@ -15920,7 +16277,7 @@ function settleTownQuests(townId, hasActiveEscort){
  const pick = arr => arr[Math.floor(Math.random()*arr.length)];
  REGION_CONDITION_SCOPE.forEach(k=>{
   const a = PC._settlements[k] && PC._settlements[k].active;
-  if(!a || a.parentId !== townId) return;
+  if(!a || a.parentId !== townId || settleFiefOf(a)) return;   // 領地が起点の集落への依頼は、町の掲示板に出さない
   const st = settleStageOf(a);
   if(st >= 3) return;                       // 衰退後期は、新しい注文が出ない
   const base = { fromTownId:townId, toTownId:a.name, toSettle:a.name, settleRegion:k, routeDays:a.routeDays,
@@ -16080,6 +16437,7 @@ function settleGetBoard(a, regionKey){
  const pick = arr => arr[Math.floor(Math.random()*arr.length)];
  const quests = [];
  let ruinDone = false;
+ const _fx = settleFiefOf(a) ? (getFiefCharter(a.parentFiefId).anchorDays || 0) : 0;   // 領地が起点なら、領地から親町までの日数が上乗せされる
  for(let i=0;i<n;i++){
   const base = { id:Date.now()+Math.random(), fromTownId:a.parentId, settleName:a.name, settleRegion:regionKey,
    issuedDay:today, status:'active', crossRegion:false, clientName:pickNPC() };
@@ -16093,18 +16451,18 @@ function settleGetBoard(a, regionKey){
    quests.push({ ...base, type:'delivery', settle:true, toTownId:a.parentId,
     destType:'shop', destLabel:['商会','雑貨屋','宿屋'][Math.floor(Math.random()*3)], destIcon:'',
     item: pick(SETTLE_CARRY_ITEMS[st]), receiverName: pickNPC([base.clientName]),
-    reward: settleBaseReward('delivery', regionKey), deadlineDays: a.routeDays + 14 });
+    reward: settleBaseReward('delivery', regionKey), deadlineDays: a.routeDays + _fx + 14 });
   } else {
    quests.push({ ...base, type:'settleFetch', state:'go', item: pick(SETTLE_FETCH_ITEMS[st]),
-    reward: settleBaseReward('delivery', regionKey), deadlineDays: a.routeDays*2 + 14 });
+    reward: settleBaseReward('delivery', regionKey), deadlineDays: a.routeDays*2 + _fx*2 + 14 });
   }
  }
- // 村まで育った集落には、町と同じ洞穴の討伐依頼も出る（月1件まで・受注中は出さない）
+ // 村まで育った集落には、町と同じ洞穴の討伐依頼も出る（月1件まで・受注中は出さない。町と同じく、条件が合えば毎回1件出る）
  if(st >= 1 && st <= 2 && typeof generateHuntQuest === 'function'){
   const ck = 'settle:' + a.name;
   const d0 = getCurrentDate(), mk = d0.year * 12 + d0.month;
   const busy = (PC.quests||[]).some(q=>q.type==='hunt' && q.status==='active' && q.settleName === a.name);
-  if(!busy && ((PC._huntCooldown||{})[ck] || 0) < mk && Math.random() < 0.4){
+  if(!busy && ((PC._huntCooldown||{})[ck] || 0) < mk){
    const hq = generateHuntQuest(a.parentId);
    hq.settleName = a.name; hq.settleRegion = regionKey;
    hq.clientName = pickNPC();
@@ -16120,7 +16478,7 @@ function huntSettleBack(q){
  if(!q || !q.settleName) return null;
  const r = PC._settlements && PC._settlements[q.settleRegion];
  if(!r || !r.active || r.active.name !== q.settleName) return null;
- PC._curSettle = { regionKey:q.settleRegion, kind:'active', name:q.settleName, parentId:q.fromTownId, routeDays:r.active.routeDays };
+ PC._curSettle = { regionKey:q.settleRegion, kind:'active', name:q.settleName, parentId:q.fromTownId, routeDays:r.active.routeDays, fromFief:settleFiefOf(r.active) };
  return 'SETTLE_PLAZA';
 }
 // 依頼の出所の名前（町の依頼は町名、集落の依頼は集落名）
@@ -16350,7 +16708,7 @@ function tavernRetireRumorCands(townId, cands){
 }
 
 // ══════════════════════════════════════════
-// 酒場の常連客：町ごとに1〜2人。5〜20年で入れ替わる。台詞はなく、人柄を感じさせる描写だけ
+// 酒場の常連客：町ごとに1人。5〜20年で入れ替わる。台詞はなく、人柄を感じさせる描写だけ
 // 酒場で客に話しかけたとき、他の噂が出なければ一定確率で場面になる
 // ══════════════════════════════════════════
 const REGULAR_CHANCE = 0.12;
@@ -16403,6 +16761,21 @@ const REGULAR_SCENES = {
   '{W}が、{T}の話をゆっくりと語っている。若い客が、熱心に聞き入っている。',
   '{W}は、疲れた様子の客に席を譲り、{Q}{T}の話をはじめた。',
  ],
+ brawler:[
+  '{W}が、{T}の話の途中で卓を叩いて立ち上がった。「だから俺は言ったんだ！　聞いてるのか、そこのお前！」　隣の客が、慌てて椅子ごと身を引いた。',
+  '{W}が、{T}の話をしながら、誰にともなく怒鳴っている。「ふざけるな！　俺の目の黒いうちは、そんな真似はさせん！」　店主は黙って、割れた杯を片づけている。',
+  '{W}が、{T}の話で盛り上がった末に、隣の客の肩を力任せに叩いた。「そうだろう！　そうだと言え！」　叩かれた客は、引きつった笑みでうなずいた。',
+ ],
+ weeper:[
+  '{W}が、{T}を語りながら、声を詰まらせた。「あの日のことを思うと……うう、胸が張り裂けそうだ……！」　周りの客も、つられて目頭を押さえている。',
+  '{W}が、{T}の話をしながら、突然わっと泣き出した。「いい話だろう？　いい話なんだよ……！」　店主が、そっと水の杯を差し出した。',
+  '{W}が、{T}を笑いながら語っていたかと思うと、ふいに泣き崩れた。「すまん、すまん……酒のせいだ……いや、違う、違うんだ……！」',
+ ],
+ prophet:[
+  '{W}が、{T}の話の合間に、虚空を見つめてつぶやいた。「……遠からず、すべては灰になる」　周りの客は、聞こえないふりをして杯に目を落としている。',
+  '{W}が、{T}の話をしていたはずが、ふいに声を落とした。「見える……見えるぞ。長い影が、この町に伸びてくる……」　隣の客が、そっと席を離れた。',
+  '{W}が、杯の底をじっとのぞき込んでいる。「……今宵、誰かが、戻らぬ旅に出る」　{T}の話をしていた客たちが、気まずそうに黙り込んだ。',
+ ],
  timid:[
   '{W}が、{T}の話をしながら、物音のたびに肩をすくめている。{Q}落ち着かない様子だ。',
   '{W}が、隅の席で小さくなって、{T}の話に聞き入っている。',
@@ -16432,6 +16805,18 @@ const REGULAR_DRINK = {
   '{W}が、あなたのために席を空けて待っていた。店主に杯をふたつ頼み、勘定は自分が持つと笑う。杯を合わせるたび、肩の荷が下りるようだった。',
   '{W}が、あなたの杯に酒を注いでくれた。しばらく、仕事の苦労や町の暮らしの話が、のんびりと続いた。',
  ],
+ brawler:[
+  '{W}が、あなたの首に腕を回して、無理やり隣の席に座らせた。「俺の酒が飲めんのか！」　杯が卓に叩きつけられる。断れる空気ではないが、悪い気分でもなかった。',
+  '{W}が、店主を怒鳴りつけて、いちばん高い酒を持ってこさせた。「今夜は俺の奢りだ！　文句のある奴は表へ出ろ！」　誰も、文句は言わなかった。',
+ ],
+ weeper:[
+  '{W}が、あなたを見るなり泣き出して、両手で手を握りしめた。「よく来てくれた……！」　気づけば杯を持たされ、肩を抱かれていた。',
+  '{W}が、嗚咽をこらえながら、あなたの杯に酒をなみなみと注いだ。「飲んでくれ……俺の酒を、飲んでくれ……！」　話の内容はほとんど覚えていないが、妙に心が軽くなった。',
+ ],
+ prophet:[
+  '{W}が、あなたの顔をじっと見つめたまま、黙って杯をふたつ置かせた。勘定は済ませてあるらしい。薄暗い灯りのなか、杯を合わせる音だけがやけに長く響いた。',
+  '{W}が、あなたを手招きした。「……お前の背に、長い影が見える」　そう言いながら、なぜか酒だけは気前よく奢ってくれた。',
+ ],
  timid:[
   '{W}が、おずおずとあなたに杯を差し出した。奢りだと身振りで伝え、小さく頭を下げる。杯を合わせると、ようやく笑顔を見せた。',
   '{W}が、緊張した様子で、あなたを隣の席に招いた。酒が回るにつれ、少しずつ声が大きくなっていく。',
@@ -16444,6 +16829,9 @@ const REGULAR_DRINK_SAY = {
  wary:['「……妙な意味はない。ただ、よく来る客の顔くらいは、覚えておきたいだけだ」','「ここなら、落ち着いて話せる。まあ、一杯やってくれ。奢りだ」','「用心に越したことはない。が、あんたは信用できそうだ」'],
  greedy:['「今夜だけだぞ。次は、そっちが奢れ」','「損得抜きの酒も、たまには悪くない。……たまには、な」','「いい酒だろう。値は張るが、今夜は奢りだ。感謝しろよ」'],
  kind:['「いつも顔を見せてくれるな。ありがたいことだ。さあ、一杯やってくれ」','「無理はしていないか。疲れた顔をしているぞ。今夜は、ゆっくり飲むといい」','「奢らせてくれ。話を聞いてくれる相手がいるだけで、酒がうまい」'],
+ brawler:['「飲め！　飲めと言ってるんだ！　……いや、飲んでくれ。頼む」','「俺の酒を断った奴は、今まで一人もいねえ。……お前が最初になるなよ」','「面構えが気に入った！　それだけだ！　文句があるか！」'],
+ weeper:['「あんたに会えて……ううっ、会えてよかった！　もう一杯いこう！」','「わしは、わしは嬉しいんだ……こうして、酒を酌み交わせる夜が来るなんて……！」','「泣いてなどおらん！　これは酒だ！　酒が目から出ているだけだ！」'],
+ prophet:['「見えるんだ、近いうちに。……いや、忘れてくれ。今夜は飲もう」','「お前は、長く生きる。……たぶんな。さあ、杯を」','「運命は変えられん。だが、酒の味は変えられる。飲め」'],
  timid:['「あ、あの……よかったら、一杯、どうぞ。奢りです」','「いつも、声をかけてくれて……その、うれしかったので」','「すみません、急に。でも、一度、ちゃんと飲みたかったんです」'],
 };
 // 酒を酌み交わした常連との、二度目以降の酒の席（一つおきの登場で出る）
@@ -16453,6 +16841,9 @@ const REGULAR_TOAST_DESC = {
  wary:'{N}が、杯を傾けながら、入口の方へ目をやっていた。あなたの顔を見ると、わずかに表情をゆるめた。',
  greedy:'{N}が、杯の数を指で数えながら飲んでいる。あなたに気づくと、少し迷ってから席を勧めた。',
  kind:'{N}が、あなたの姿を見つけて、嬉しそうに手を上げた。杯がもうひとつ、卓に用意されている。',
+ brawler:'{N}が、卓を叩いて店じゅうに響く声であなたを呼んだ。もう片方の手には、あなたのぶんの杯が握られている。',
+ weeper:'{N}が、あなたを見つけて、さっそく目に涙をためている。「来てくれたのか……！」と、鼻をすすった。',
+ prophet:'{N}が、あなたが席につくより早く、杯を満たして待っていた。「……来ると思っていた」と、にやりともせずに言った。',
  timid:'{N}が、少し酔いの回った顔で、あなたに小さく手を振った。いつもより、声が大きい。',
 };
 const REGULAR_TOAST_SAY = {
@@ -16461,15 +16852,28 @@ const REGULAR_TOAST_SAY = {
  wary:['「酒が入ると、つい口が緩む。ここだけの話にしてくれ」','「……昨夜は、妙な客が来たんだ。いや、酔いのせいかもしれん」','「ここの酒は、嘘をつかん。だから信用している」'],
  greedy:['「この一杯がいくらになるか、数えかけて……いや、今は考えまい」','「酒代は高くつく。が、あんたと飲む酒は、悪くない値だ」','「いい酒だろう。値は張るが、これは当たりだ。感謝しろよ」'],
  kind:['「ちゃんと食べているか？　酒ばかりでは、体を壊すぞ」','「あんたが元気な顔を見せてくれると、こっちまで酒がうまくなる」','「飲みすぎるなよ。……と言いつつ、注いでしまうんだが」'],
+ brawler:['「おう、来たか！　座れ座れ！　今夜も朝まで付き合ってもらうぞ！」','「俺を見ろ！　今日も元気だ！　お前もそうだろうな、そうに決まってる！」','「飲め！　この町で、俺の隣は一番安全な席だ！　誰も手出しできん！」'],
+ weeper:['「うう……あんたが無事で、本当によかった……！　さあ、飲もう、飲もう！」','「また会えたなあ……いい夜だなあ……ううっ」','「今日も、いい顔をしている。わしは、それだけで泣けてくる」'],
+ prophet:['「……今夜は、悪い夜ではない。それだけは、言っておく」','「星の巡りが少し変わった。が、お前には関係ない。……たぶんな」','「見えたものは、口に出すと外れる。だから、今夜は黙って飲もう」'],
  timid:['「す、すみません、酔っていて。でも、今日は楽しいです」','「ひとりで飲むより、ずっといい……と、思います」','「あ、杯が空いてますね。注ぎますね」'],
 };
+// 激烈な人柄（荒ぶる者・泣き上戸・不穏な預言者）は、全体の約15%だけ。激烈な人柄だけ台詞を口にする
+const REGULAR_INTENSE = ['brawler','weeper','prophet'];
+function regularPickTrait(){
+ if(Math.random() < 0.15) return arcPick(REGULAR_INTENSE);
+ return arcPick(Object.keys(REGULAR_SCENES).filter(k=>!REGULAR_INTENSE.includes(k)));
+}
+// 常連のいない町もある。常連がいないあいだは、次の常連が来る日（PC._regNext）まで席は空いたまま
+const REGULAR_NONE_RATE = 0.3;
+// 集落・領地の酒場（鍵が 'settle:'／'fief:' で始まる）は小さいので、常連のいない確率が高い
+function regularNoneRate(key){ return /^(settle|fief):/.test(key) ? 0.5 : REGULAR_NONE_RATE; }
 function regularMake(townId, since, until){
  const taken = (PC._regulars[townId] || []).map(r=>r.name);
  const pool = (typeof NPC_NAMES !== 'undefined' ? NPC_NAMES : ['常連']).filter(n=>!taken.includes(n));
  const jb = arcPick(REGULAR_JOBS);
  return {name: pool.length ? arcPick(pool) : '常連',
   race: arcPick(['human','human','human','elf','dwarf','halfling']), gen: arcPick(['young','adult','adult','old']),
-  trait: arcPick(Object.keys(REGULAR_SCENES)), job: jb.job, topics: jb.topics.slice(), q: Math.floor(Math.random()*REGULAR_QUIRKS.length),
+  trait: regularPickTrait(), job: jb.job, topics: jb.topics.slice(), q: Math.floor(Math.random()*REGULAR_QUIRKS.length),
   since, until, seen:0};
 }
 function regularsOf(townId){
@@ -16477,12 +16881,19 @@ function regularsOf(townId){
  const now = GAME_TIME.totalDays;
  if(!PC._regulars[townId]){
   PC._regulars[townId] = [];
-  const n = arcRand(1, 2);
-  for(let i=0;i<n;i++){
+  PC._regNext = PC._regNext || {};
+  if(Math.random() < regularNoneRate(townId)){
+   PC._regNext[townId] = now + arcRand(180, 5*365);   // 常連のいない町：しばらくしたら誰かが居つく
+  } else {
    const span = arcRand(5*365, 20*365), age = arcRand(0, span - 30);   // 来て間もない人も、長い人もいる
    PC._regulars[townId].push(regularMake(townId, now - age, now - age + span));
   }
   PC._regLeft = PC._regLeft || {};
+ }
+ // 以前のセーブで2人いた町は、酒を酌み交わした人（なければ場面を多く見た人）を残して1人にする
+ if(PC._regulars[townId].length > 1){
+  PC._regulars[townId].sort((a,b)=>((b.bond?1000:0)+(b.seen||0)) - ((a.bond?1000:0)+(a.seen||0)));
+  PC._regulars[townId].length = 1;
  }
  return PC._regulars[townId];
 }
@@ -16498,7 +16909,22 @@ function regularsTick(townId){
    PC._regLeft[townId].push({name:r.name, q:r.q, seen:r.seen, bond:!!r.bond});
    if(PC._regLeft[townId].length > 3) PC._regLeft[townId].shift();
   }
-  list[i] = regularMake(townId, now, now + arcRand(5*365, 20*365));
+  if(Math.random() < regularNoneRate(townId)){
+   // 後釜は来ず、しばらく空席になる
+   if(!PC._regNext) PC._regNext = {};
+   PC._regNext[townId] = now + arcRand(180, 3*365);
+   list.splice(i, 1); i--;
+  } else {
+   list[i] = regularMake(townId, now, now + arcRand(5*365, 20*365));
+  }
+ }
+ if(list.length === 0){
+  if(!PC._regNext) PC._regNext = {};
+  if(PC._regNext[townId] == null) PC._regNext[townId] = now + arcRand(180, 3*365);
+  if(now >= PC._regNext[townId]){
+   list.push(regularMake(townId, now, now + arcRand(5*365, 20*365)));
+   delete PC._regNext[townId];
+  }
  }
 }
 function regularWho(r){
@@ -16514,6 +16940,7 @@ function regularScene(townId){
  regularsTick(townId);
  const list = regularsOf(townId);
  const left = (PC._regLeft && PC._regLeft[townId]) || [];
+ if(!list.length && !left.length) return false;   // 常連のいない町
  let text;
  if(left.length){
   // 去った常連の席（PCが3回以上見ていれば名前を出す）
@@ -16523,6 +16950,7 @@ function regularScene(townId){
    : `${g.seen >= 3 ? g.name + 'が' : ''}${q.past}席に、見慣れない客が座っている。`;
  } else {
   const last = (PC._regLast || {})[townId];
+  if(!list.length) return false;
   const cand = list.filter(r=>r.name !== last);
   const r = arcPick(cand.length ? cand : list);
   r.seen++;
@@ -16549,6 +16977,8 @@ function regularScene(townId){
  return true;
 }
 function regularTryScene(townId){
+ regularsOf(townId); regularsTick(townId);
+ if(!regularsOf(townId).length && !((PC._regLeft||{})[townId]||[]).length) return false;   // 常連のいない町では、場面にも日の枠にも数えない
  // 常連の場面は、1日に1回まで（その日すでに出ていれば出ない）
  const today = GAME_TIME.totalDays;
  if(PC._regSceneDay === today) return false;
@@ -16557,7 +16987,9 @@ function regularTryScene(townId){
  return regularScene(townId);
 }
 
-function talkToPatron(townId){
+function talkToPatron(townId, regKey){
+ // regKey：常連の記録の鍵。集落・領地の酒場は、最寄りの町と別の常連を持つ（省略時は町の名前）
+ regKey = regKey || townId;
  // 1日3回まで・1回1GP
  const today = GAME_TIME.totalDays;
  if(PC._patronTalkDay !== today){ PC._patronTalkDay = today; PC._patronTalkCount = 0; }
@@ -16575,6 +17007,14 @@ function talkToPatron(townId){
  // 噂を解決したことへの、町の人たちからのお礼（受け取り待ちがあれば最優先で必ず出す）
  if(_showTavernThanks(townId)) return;
 
+ // 爵位の装身具を身につけていると、店主や客が少し態度を変える（町の酒場のみ）
+ if(!_inOutpostTavern() && nobleReactTier(townId) >= 0 && Math.random() < 0.2){
+  const nhtml = `<div style="font-size:calc(var(--font-sm) + 1px);color:#f0ece0;margin-bottom:8px"> ${tavernKeeperLabel(townId)}</div>
+   <div style="font-size:var(--font-sm);color:#e0d8cc;line-height:1.8;padding:8px;background:#0a0804;border-radius:3px;border-left:2px solid var(--border)">${nobleReactLine('keeper', townId)}</div>`;
+  _showPatronPanel(nhtml, ()=>{ updateHUD(); _restoreNodeChoices(); });
+  return;
+ }
+
  // 混沌の根城の噂（10%で優先表示）
  checkWorldTickBundle();
 
@@ -16584,7 +17024,7 @@ function talkToPatron(townId){
  if(arcTryRumor(townId)) return;
  if(settleTryRumor(townId)) return;
  if(relicTryRumor(townId)) return;
- if(regularTryScene(townId)) return;
+ if(regularTryScene(regKey)) return;
  const harvestRumor = getHarvestRumor();
  const chaosRumor = getChaosNestRumor();
  const lairRumor = (townId === 'port_argon') ? getLairRumor() : null;
@@ -16716,6 +17156,20 @@ function talkToPatron(townId){
    <div style="font-size:var(--font-sm);color:#c8b8a0;line-height:1.8;margin-bottom:10px">近くの席の客が世間話をしている。</div>`;
   const msgBox = (text) => `<div style="font-size:var(--font-sm);color:#e0d8cc;line-height:1.8;padding:8px;background:#0a0804;border-radius:3px;border-left:2px solid var(--border)">${text}</div>`;
   _showPatronPanel(header + msgBox(regionCondWorldRumor), ()=>{ updateHUD(); });
+  return;
+ }
+
+ // 区間オフセット層：街道の噂
+ let _segRumor = null;
+ if(Math.random() < 0.2){
+  // 町の噂と街道の噂は半々の順で試す
+  _segRumor = Math.random() < 0.5 ? (getTownExodusRumor(townId) || getSegmentRumor(townId)) : (getSegmentRumor(townId) || getTownExodusRumor(townId));
+ }
+ if(_segRumor){
+  const header = `<div style="font-size:calc(var(--font-sm) + 1px);color:#f0ece0;margin-bottom:8px"> 酒場の客</div>
+   <div style="font-size:var(--font-sm);color:#c8b8a0;line-height:1.8;margin-bottom:10px">近くの席の客が世間話をしている。</div>`;
+  const msgBox = (text) => `<div style="font-size:var(--font-sm);color:#e0d8cc;line-height:1.8;padding:8px;background:#0a0804;border-radius:3px;border-left:2px solid var(--border)">${text}</div>`;
+  _showPatronPanel(header + msgBox(_segRumor), ()=>{ updateHUD(); });
   return;
  }
 
@@ -18449,11 +18903,11 @@ function loadAutoSave(){
   // 'FIEF_PLAZA'（接尾辞なし）は複数領地対応前の旧マーカー。fiefIdが取れない場合は先頭の領地にフォールバックする
   const fiefId = currentNodeId.startsWith('FIEF_PLAZA_') ? currentNodeId.slice('FIEF_PLAZA_'.length).toLowerCase() : null;
   const charter = fiefId ? getFiefCharter(fiefId) : (PC._fiefCharters||[])[0];
-  if(charter) showFiefPlaza(charter.anchorTownId);
+  if(charter) showFiefPlaza(fiefKeyOf(charter));
   else go('TOWN_KHAZAN');
  } else if(currentNodeId && /^FIEF_(TAVERN|RECRUIT)/.test(currentNodeId)){
   const charter = getFiefCharter(PC._curFiefTavern) || (PC._fiefCharters||[])[0];
-  if(charter) showFiefPlaza(charter.anchorTownId);
+  if(charter) showFiefPlaza(fiefKeyOf(charter));
   else go('TOWN_KHAZAN');
  } else if(currentNodeId && currentNodeId.startsWith('PROPERTY_')){
   let townId = currentNodeId.slice('PROPERTY_'.length).toLowerCase();
@@ -19001,11 +19455,11 @@ function loadGame(slot){
   // 'FIEF_PLAZA'（接尾辞なし）は複数領地対応前の旧マーカー。fiefIdが取れない場合は先頭の領地にフォールバックする
   const fiefId = currentNodeId.startsWith('FIEF_PLAZA_') ? currentNodeId.slice('FIEF_PLAZA_'.length).toLowerCase() : null;
   const charter = fiefId ? getFiefCharter(fiefId) : (PC._fiefCharters||[])[0];
-  if(charter) showFiefPlaza(charter.anchorTownId);
+  if(charter) showFiefPlaza(fiefKeyOf(charter));
   else go('TOWN_KHAZAN');
  } else if(currentNodeId && /^FIEF_(TAVERN|RECRUIT)/.test(currentNodeId)){
   const charter = getFiefCharter(PC._curFiefTavern) || (PC._fiefCharters||[])[0];
-  if(charter) showFiefPlaza(charter.anchorTownId);
+  if(charter) showFiefPlaza(fiefKeyOf(charter));
   else go('TOWN_KHAZAN');
  } else if(currentNodeId && currentNodeId.startsWith('PROPERTY_')){
   let townId = currentNodeId.slice('PROPERTY_'.length).toLowerCase();
@@ -20239,8 +20693,35 @@ function outfitFormerChildLikeGeneralNPC(m){
 }
 
 // 毎日の経過チェック：老衰死・事故死（0.01%/日）。死亡した者は名簿から消さず「故人」の印を付けて残す。
+// ── 亡くなったかつての仲間の埋葬 ──
+// 亡くなった時点で、仲間のいた町（定住先 → 実際の居場所 → 無ければ抽選）の墓に葬る。一度決めたら固定する。
+// 家族（結婚して去った者の配偶者・子）がいれば「家の墓」、いなければ町の人が葬った共同墓地の墓。
+function fcHasFamily(npc){ return fcIsMarriedLeaver(npc) || !!npc._hasChild; }
+function fcBuryFormer(npc){
+ if(!npc || !npc._dead || npc._graved) return false;
+ let town = npc.settledTown || npc._graveTown || (npc._whereInit ? fcActualTown(npc) : null);
+ if(!town || !TOWNS[town]){ town = pickDepartureSettleTown(); if(!npc._hiddenTown) npc._hiddenTown = town; }
+ const home = fcHasFamily(npc);
+ const d = daysToDate(npc._diedDay != null ? npc._diedDay : GAME_TIME.totalDays);
+ const list = townGraveList(town);
+ if(!list.some(g=>g.fcId===npc._npcId)){
+  list.push({
+   name: npc.name, date: `${d.year}年${d.month}月${d.day}日`,
+   typeJa: ({warrior:'戦士',rogue:'盗賊',wizard:'魔法使い'})[npc.type] || '',
+   home, byTown: true, fcId: npc._npcId,
+   spouse: fcIsMarriedLeaver(npc), childName: (npc._hasChild && npc._childName) ? npc._childName : ''
+  });
+ }
+ npc._graved = true; npc._graveTown = town; npc._graveHome = home;
+ return town;
+}
+// 墓に入っていない故人（以前のセーブの故人を含む）をまとめて葬る
+function fcBuryAllDead(){
+ (PC._formerCompanions||[]).forEach(n=>{ if(n._dead && !n._graved) fcBuryFormer(n); });
+}
 function checkFormerCompanionDeaths(){
  if(!PC._formerCompanions || !PC._formerCompanions.length) return;
+ fcBuryAllDead();
  PC._formerCompanions.forEach(npc=>{
   if(npc._dead) return;
   let dead = false, byAge = false;
@@ -20258,8 +20739,10 @@ function checkFormerCompanionDeaths(){
    npc._dead = true;
    npc._diedDay = GAME_TIME.totalDays;
    npc._deathCause = byAge ? 'age' : 'accident';
+   const _graveTown = fcBuryFormer(npc);   // 居場所の記録を消す前に、葬る町を決める
    npc._lastSeen = null; npc._knownRegion = null;
-   addLifeEvent('', `風の噂で、${npc.isChild?'あなたの子':'かつての仲間'} ${npc.name} が${byAge?'老衰で':'不慮の事故で'}亡くなったと聞いた。`);
+   const _graveTxt = _graveTown ? `${fcTownName(_graveTown)}の${npc._graveHome?'家の墓':'共同墓地'}に葬られたという。` : '';
+   addLifeEvent('', `風の噂で、${npc.isChild?'あなたの子':'かつての仲間'} ${npc.name} が${byAge?'老衰で':'不慮の事故で'}亡くなったと聞いた。${_graveTxt}`);
   }
  });
 }
@@ -20487,14 +20970,31 @@ function troupeUsedNames(t){
  const r = t.roster || {};
  return [r.leader, r.deputy, ...(r.members||[])].filter(Boolean).map(p=>p.name).concat((t.retired||[]).map(x=>x.name));
 }
+// 名簿の人物の性格（善悪・秩序混沌の2軸。PC・仲間NPCと同じ -100〜+100。全員、端まで振り切る。画面には出さない）
+function troupeAlignRand(){ return Math.floor(Math.random()*201) - 100; }
+function troupeAlignFill(p){
+ if(!p) return p;
+ if(p.alignment_ethics == null) p.alignment_ethics = troupeAlignRand();
+ if(p.alignment_order == null) p.alignment_order = troupeAlignRand();
+ return p;
+}
+// PCとの相性：-1（水と油）〜+1（気が合う）。2軸の差の合計が100で中立
+function troupeCompat(p){
+ if(!p) return 0;
+ troupeAlignFill(p);
+ const d = Math.abs((PC.alignment_ethics||0) - p.alignment_ethics) + Math.abs((PC.alignment_order||0) - p.alignment_order);
+ return Math.max(-1, Math.min(1, 1 - d/100));
+}
 function troupePersonMake(t, role){
  const name = pickNPC(troupeUsedNames(t));
- return { name, role: role || TROUPE_MEMBER_ROLES[Math.floor(Math.random()*TROUPE_MEMBER_ROLES.length)] };
+ const pp = troupeAlignFill({ name, role: role || TROUPE_MEMBER_ROLES[Math.floor(Math.random()*TROUPE_MEMBER_ROLES.length)] });
+ if(!role) pp.young = Math.random() < 0.4;   // 団員の約4割は若手（座長・副座長は若手ではない）
+ return pp;
 }
 function troupeRosterInit(t){
  if(t.roster) return;
  const now = GAME_TIME.totalDays;
- t.roster = { leader: { name: t.leader || pickNPC(), role: '座長' }, deputy: null, members: [] };
+ t.roster = { leader: troupeAlignFill({ name: t.leader || pickNPC(), role: '座長' }), deputy: null, members: [] };
  t.leader = t.roster.leader.name;
  t.roster.deputy = troupePersonMake(t, '副座長');
  for(let i=0;i<3;i++) t.roster.members.push(troupePersonMake(t));
@@ -20510,11 +21010,11 @@ function troupeSucceed(t, day){
  t.retired.push({ name: old.name, retireDay: day, home: towns[Math.floor(Math.random()*towns.length)] || t.order[0],
   until: day + troupeRand(4, 6) * DAYS_PER_YEAR, shown: 0, successor: r.deputy ? r.deputy.name : '' });
  if(t.retired.length > 4) t.retired.shift();
- r.leader = { name: r.deputy.name, role: '座長' };
+ r.leader = troupeAlignFill({ name: r.deputy.name, role: '座長', alignment_ethics: r.deputy.alignment_ethics, alignment_order: r.deputy.alignment_order });
  // 新しい副座長：団員の中から1人。欠員には新顔を1人加える
  const i = Math.floor(Math.random()*r.members.length);
  const up = r.members.splice(i, 1)[0];
- r.deputy = { name: up.name, role: '副座長' };
+ r.deputy = troupeAlignFill({ name: up.name, role: '副座長', alignment_ethics: up.alignment_ethics, alignment_order: up.alignment_order });
  r.members.push(troupePersonMake(t));
  t.leader = r.leader.name;
  t.reignEnd = day + troupeRand(10, 15) * DAYS_PER_YEAR;
@@ -20528,6 +21028,7 @@ function troupeChurn(t, day){
 }
 function troupeRosterTick(t){
  if(!t.roster) troupeRosterInit(t);
+ troupeAlignFill(t.roster.leader); troupeAlignFill(t.roster.deputy); (t.roster.members||[]).forEach(m=>{ troupeAlignFill(m); if(m.young == null) m.young = Math.random() < 0.4; });
  if(t.contract) return;   // 護衛中は動かさない（終わってから、遡ってまとめて精算する）
  const now = GAME_TIME.totalDays;
  let g = 0;
@@ -21021,7 +21522,8 @@ function troupeContractFinish(townId){
  const _baseGP = c.baseBonus || TROUPE_BONUS_GP;
  const _base = Math.round(_baseGP * _tier.mult);
  const _extra = c.bonusGP || 0;
- const _bonus = _base + _extra;
+ const _cut = c.bonusCut || 0;
+ const _bonus = Math.max(0, _base + _extra - _cut);
  gainGPAll(_bonus);
  gainAPAll(30);
  updateHUD();
@@ -21032,7 +21534,7 @@ function troupeContractFinish(townId){
  if(story) story.innerHTML = troupeTakePending() + `<span style="color:#f0ece0">契約満了</span><br><br>`
   + `<span style="color:#e0d8c8">「一年間、本当に世話になった。あんたのおかげで、一座は誰一人欠けることなく旅ができた」座長${t.leader}が深く頭を下げ、礼金の袋を差し出した。</span><br><br>`
   + (_safety >= 80 ? `<span style="color:#f0d8a8">「あんたがいてくれたから、安心して舞台に立てた。これは気持ちだ、受け取ってくれ」　座長は、袋にもう少し硬貨を足してくれた。</span><br><br>` : '')
-  + `<span style="color:#a8a090;font-size:var(--font-sm)">一座の無事度：<span style="color:${_tier.color}">${_tier.name}（${_safety}）</span>　礼金：基本${_baseGP}GP × ${_tier.mult}${_extra ? ` ＋ 後援の約束${_extra}GP` : ''}</span><br>`
+  + `<span style="color:#a8a090;font-size:var(--font-sm)">一座の無事度：<span style="color:${_tier.color}">${_tier.name}（${_safety}）</span>　礼金：基本${_baseGP}GP × ${_tier.mult}${_extra ? ` ＋ 後援の約束${_extra}GP` : ''}${_cut ? ` － 取り分の見直し${_cut}GP` : ''}</span><br>`
   + `<span style="color:#e8e4d8">礼金${_bonus}GPを受け取った。　経験値+30</span>`;
  renderChoices([{label:'▶ 続ける', fn:()=>troupeFinishNext(townId, t)}]);
  scrollToTop();
@@ -21061,7 +21563,8 @@ function troupeMakeMember(t){
  // 一座の名簿に載っている団員を、そのまま使う（同じ顔ぶれに何度も会える）
  if(t && t.roster && t.roster.members && t.roster.members.length){
   const p = t.roster.members[Math.floor(Math.random()*t.roster.members.length)];
-  npc.name = p.name; npc._troupeRole = p.role; npc._rosterName = p.name;
+  troupeAlignFill(p); npc.name = p.name; npc._troupeRole = p.role; npc._rosterName = p.name;
+  npc.alignment_ethics = p.alignment_ethics; npc.alignment_order = p.alignment_order;
  }
  return npc;
 }
@@ -21122,7 +21625,7 @@ function troupeRenew(townId, t){
  const tm = troupeRenewalTerms(c);
  const now = GAME_TIME.totalDays;
  c.wage = tm.wage; c.baseBonus = tm.bonus;
- c.startDay = now; c.endDay = now + DAYS_PER_YEAR; c.paidMonths = 0; c.bonusGP = 0;
+ c.startDay = now; c.endDay = now + DAYS_PER_YEAR; c.paidMonths = 0; c.bonusGP = 0; c.bonusCut = 0;
  c.renewals = (c.renewals||0) + 1;
  c.finishPaid = false; c.recruitDone = false; c.lastTickDay = now; c.calmDays = 0;
  c.safety = Math.min(100, (c.safety||0) + 10);   // 更新を機に、一座の士気が上がる
@@ -21198,6 +21701,7 @@ function troupeStartLeg(t, toId){
  advanceDaysAnimated(days, ()=>troupeArrive(t, toId));
  if(travelState){
   travelState._troupeLeg = true;   // 食料は一座が賄う
+  travelState._segFrom = fromId; travelState._segTo = toId;
   travelState._troupeEvDays = troupeRollEvDays(days);   // イベントが起きる日を先に決めておく
   travelState.method = 'walk';
   travelState.crossRegion = getRegionKey(fromId) !== getRegionKey(toId);
@@ -21282,6 +21786,18 @@ function troupeSafetyTick(){
  const g = Math.floor(c.calmDays / 5);
  c.calmDays = c.calmDays % 5;
  if(g > 0) c.safety = Math.min(100, c.safety + g);
+ // 座長との相性：30日ごとに、気が合えば打ち解け（rapport）が進み、水と油なら遠のく（-2〜2）
+ c.trustDays = (c.trustDays||0) + el;
+ const _m = Math.floor(c.trustDays / 30);
+ c.trustDays = c.trustDays % 30;
+ if(_m > 0){
+  const _t = PC._troupes && PC._troupes[c.region];
+  const _cp = troupeCompat(_t && _t.roster && _t.roster.leader);
+  for(let i=0;i<_m;i++){
+   if(_cp > 0 && Math.random() < _cp*0.25) c.rapport = Math.min(2, (c.rapport||0) + 1);
+   else if(_cp < 0 && Math.random() < -_cp*0.25) c.rapport = Math.max(-2, (c.rapport||0) - 1);
+  }
+ }
 }
 // 能力値判定：PCとパーティの中で最も高い能力値を使う（成功率 = 30 + 能力値×3 %、20〜90%）
 // 一座のイベントの判定：本物の能力値テスト（2D6のダイス演出）を行う。
@@ -21423,14 +21939,16 @@ function troupeWaitScene(ctx, baseMsg){
   troupeEvShow(ctx, '団員との話し込み', `一座の${m._troupeRole}、${nm}が、護衛の旅の話を聞きたがって隣に腰を下ろした。「あんたたち冒険者の話、いちど聞いてみたかったんだ」`, [
    {label:' 冒険の話を聞かせる（魅力のテスト）', fn:()=>{
     troupeRoll(['chr'], r=>{
-    if(r.ok) c.rapport = Math.min(2, (c.rapport||0) + 1);
+    if(r.ok && (troupeCompat(m) >= -0.3 || Math.random() < 0.5)) c.rapport = Math.min(2, (c.rapport||0) + 1);
     done(r.ok ? 4 : 0, (r.ok ? `${nm}は目を輝かせて聞き入っていた。「……いい話だった。ありがとう」` : `話に熱が入りすぎて、肝心なところで言葉に詰まった。${nm}は、気まずそうに笑っている。`) + troupeCheckNote(r));
     });
    }},
    {label:' 相手の話の聞き役に回る', fn:()=>{
-    const bond = Math.random() < 0.4;
+    const cp = troupeCompat(m);
+    const bond = Math.random() < Math.max(0.05, Math.min(0.75, 0.4 + 0.35*cp));
     if(bond) c.rapport = Math.min(2, (c.rapport||0) + 1);
-    done(2, `${nm}は、旅芸人の暮らしを、ぽつりぽつりと話してくれた。` + (bond ? '聞いてもらえたことが、よほど嬉しかったようだ。' : ''));
+    else if(cp < -0.5 && Math.random() < 0.3) c.rapport = Math.max(-2, (c.rapport||0) - 1);
+    done(2, `${nm}は、旅芸人の暮らしを、ぽつりぽつりと話してくれた。` + (bond ? '聞いてもらえたことが、よほど嬉しかったようだ。' : '') + (cp > 0.5 ? '不思議と、物の考え方が近いように感じた。' : cp < -0.5 ? '話すほどに、どこか考え方が噛み合わないように感じた。' : ''));
    }},
   ]);
  });
@@ -21557,6 +22075,106 @@ const TROUPE_EVENTS = {
    }},
    {label:' 団員に任せる', fn:()=>troupeEvResolve(ctx, -15, '小屋は焼け落ち、衣装と舞台道具の多くが灰になった。')},
   ]);
+ }},
+ quarrel: { modes:['stay','travel'], weight:2, bad:true, run(ctx){
+  // 一座の中で、性格がいちばん離れている二人が喧嘩を始める
+  const t = ctx.t;
+  troupeRosterInit(t);
+  const r = t.roster;
+  const all = [r.leader, r.deputy, ...(r.members||[])].filter(Boolean);
+  all.forEach(troupeAlignFill);
+  let pair = null, best = -1;
+  for(let i=0;i<all.length;i++) for(let j=i+1;j<all.length;j++){
+   const d = Math.abs(all[i].alignment_ethics-all[j].alignment_ethics) + Math.abs(all[i].alignment_order-all[j].alignment_order);
+   if(d > best){ best = d; pair = [all[i], all[j]]; }
+  }
+  if(!pair){ troupeEvResolve(ctx, 0, '一座は穏やかに時を過ごした。'); return; }
+  const dE = Math.abs(pair[0].alignment_ethics-pair[1].alignment_ethics), dO = Math.abs(pair[0].alignment_order-pair[1].alignment_order);
+  // 喧嘩の種：差の大きい軸で決まる。A＝その軸で上（善い／秩序）の側、B＝下（悪い／混沌）の側
+  const ax = dE >= dO ? 'alignment_ethics' : 'alignment_order';
+  const A = pair[0][ax] >= pair[1][ax] ? pair[0] : pair[1], B = A === pair[0] ? pair[1] : pair[0];
+  const an = `${A.role}の${A.name}`, bn = `${B.role}の${B.name}`;
+  const seeds = ax === 'alignment_ethics' ? [
+   `${bn}が、${an}の干し肉をこっそりつまみ食いしたのがばれた。「ほんの一切れだろうが」「その一切れを、楽しみに取っておいたんだ！」　言い合いは、いつのまにか芸の腕前の話にまで広がっている。`,
+   `宿の勘定の端数を、${bn}が一枚だけ多めに取り分けていた。${an}が目ざとく見つけて、指を突きつけた。「銅貨一枚でも、ごまかしは、ごまかしだ」　${bn}は「細かい男だ」と吐き捨てた。`,
+   `焚き火の最後の一杯のスープを、${bn}が黙ってよそってしまった。${an}は、取り分の順番を守れと譲らない。二人とも、空になった鍋の前で、まだにらみ合っている。`,
+   `${an}の借りていた櫛を、${bn}が勝手に使って、そのまま失くしたらしい。「失くしたのは悪かったが、あんなの安物だろう」「安物かどうかの話じゃない！」`,
+   `${bn}が、${an}の寝床にこっそり小石を忍ばせたのが、ばれた。「ただの冗談だ」「冗談で、腰を痛めたらどうする！」　二人とも、顔が真っ赤になっている。`,
+  ] : [
+   `${an}が、稽古の刻限に遅れた${bn}を厳しく責めた。「約束も守れん者に、舞台に立つ資格はない」　${bn}は肩をすくめた。「堅苦しいんだよ、あんたは」`,
+   `${bn}が、段取りを無視して勝手な芸を舞台に足したことを、${an}が咎めた。「決めたことを守らぬなら、一座にいる意味がない」　${bn}は「客が沸いたんだからいいだろう」と言い返す。`,
+   `荷の積み方を巡って、${an}と${bn}が言い争いを始めた。「順番どおりにやれ」「どうでもいい、積めればいいんだ」　周りの団員たちは、手を止めて固唾をのんでいる。`,
+  ];
+  const seed = seeds[Math.floor(Math.random()*seeds.length)];
+  const involvesTop = pair.some(x=>x === r.leader || x === r.deputy);
+  const neglect = involvesTop ? -16 : -12;
+  troupeEvShow(ctx, '団員同士の喧嘩', `${seed}<br><br>${an}と${bn}は、もう互いの胸ぐらをつかまんばかりだ。座長${t.leader}も、間に入りかねている。`, [
+   {label:' 仲裁する（魅力か知力のテスト）', fn:()=>{
+    troupeRoll(['chr','iq'], rr=>{
+    if(rr.ok) ctx.c.rapport = Math.min(2, (ctx.c.rapport||0) + 1);
+    troupeEvResolve(ctx, rr.ok ? 0 : -6, (rr.ok
+     ? `二人の間に割って入り、双方の言い分を順に聞くと、${an}も${bn}も、ばつが悪そうに矛を収めた。「……あんたに免じて、今日のところは」　団員たちが、ほっと息をついた。`
+     : `間に入って宥めようとしたが、かえって火に油を注いでしまった。${an}と${bn}は、口もきかないまま別々に離れていき、一座の空気は重くなった。`) + troupeCheckNote(rr));
+    });
+   }},
+   {label:' 放置する', fn:()=>{
+    if(Math.random() < 0.3) ctx.c.rapport = Math.max(-2, (ctx.c.rapport||0) - 1);
+    troupeEvResolve(ctx, neglect, `口出しはせず、成り行きに任せた。罵り合いは夜まで続き、${an}と${bn}は、翌日になっても目を合わせなかった。一座の士気は、目に見えて落ちてしまった。`);
+   }},
+  ]);
+ }},
+ wage: { modes:['stay'], weight:2, bad:true, run(ctx){
+  // 若手の団員が、報酬への不満を漏らして口論になる
+  const t = ctx.t;
+  troupeRosterInit(t);
+  const r = t.roster;
+  (r.members||[]).forEach(m=>{ troupeAlignFill(m); if(m.young == null) m.young = Math.random() < 0.4; });
+  let youngs = (r.members||[]).filter(m=>m.young);
+  if(!youngs.length){ const m = r.members[Math.floor(Math.random()*r.members.length)]; m.young = true; youngs = [m]; }
+  const Y = youngs[Math.floor(Math.random()*youngs.length)];
+  const elders = [r.leader, r.deputy, ...(r.members||[]).filter(m=>!m.young)].filter(x=>x && x !== Y);
+  const E = elders[Math.floor(Math.random()*elders.length)] || r.leader;
+  const yn = `若手の${Y.role}、${Y.name}`, en = E === r.leader ? `座長${E.name}` : `${E.role}の${E.name}`;
+  const yEth = Y.alignment_ethics, eOrd = E.alignment_order;
+  const open = yEth <= -30
+   ? `${yn}が、舞台がはねたあと、卓を叩いて声を荒らげた。「同じ舞台に立ってるのに、俺の取り分だけ、なんでこうなんだ！」`
+   : yEth >= 30
+   ? `${yn}が、財布の中身を見つめながら、唇を噛んでいる。「……あの、取り分のことなんですが。これでは、さすがに」と、絞り出すように言った。`
+   : `${yn}が、仲間内の勘定のとき、ぼそりと不満を漏らした。「毎日同じ舞台に出てるのに、取り分はこれだけか……」`;
+  const reply = eOrd >= 30
+   ? `${en}が、静かに首を振った。「取り分は、昔からの決まりだ。下積みはみなそうやってきた」`
+   : eOrd <= -30
+   ? `${en}が、頭をかいた。「前に、近いうちに色をつけてやると言ったろう？　……言ったか？　言ってない？　どっちだったかな」`
+   : `${en}が、顔をしかめて言い返した。「文句があるなら、客を呼べる芸をひとつでも増やしてから言え」`;
+  const neglect = -10;
+  const ch = [
+   {label:' 仲裁して取りなす（魅力か知力のテスト）', fn:()=>{
+    troupeRoll(['chr','iq'], rr=>{
+    if(rr.ok) ctx.c.rapport = Math.min(2, (ctx.c.rapport||0) + 1);
+    troupeEvResolve(ctx, rr.ok ? 0 : -6, (rr.ok
+     ? `双方の言い分を聞き、「今すぐは無理でも、次の給金のときにもう一度話そう」と、折り合いをつけさせた。${Y.name}は不満げな顔のまま、それでも矛を収めた。`
+     : `取りなそうとしたが、「他人の台所事情に口を出すな」と、双方からにらまれてしまった。気まずい空気が、一座に残った。`) + troupeCheckNote(rr));
+    });
+   }},
+  ];
+  if(totalCP() >= 1000) ch.push({label:' 自分の財布から少し出す（10GP）', fn:()=>{
+   troupePay(10);
+   if(Math.random() < 0.5) ctx.c.rapport = Math.max(-2, (ctx.c.rapport||0) - 1);
+   troupeEvResolve(ctx, 0, `${Y.name}に、そっと10GPを握らせた。口論は、それでおさまった。${en}は「甘やかすな」と言いたげな顔で、こちらを見ていた。`);
+  }});
+  ch.push({label:' 座長に取り分の見直しを進言する（魅力のテスト）', fn:()=>{
+   troupeRoll(['chr'], rr=>{
+   if(rr.ok){ ctx.c.bonusCut = (ctx.c.bonusCut||0) + 5; }
+   troupeEvResolve(ctx, rr.ok ? 8 : -4, (rr.ok
+    ? `座長${t.leader}は、しばらく考え込んだあと、「……あんたの言うとおりだ」と、取り分の割り直しを決めた。そのぶん満了の礼金から5GP引かれることになったが、団員たちの顔は明るい。`
+    : `座長${t.leader}は、「よその者が、一座の台所に口を出すものじゃない」と、取り合ってくれなかった。若手は肩を落とし、一座の空気はいっそう冷えた。`) + troupeCheckNote(rr));
+   });
+  }});
+  ch.push({label:' 放置する', fn:()=>{
+   if(Math.random() < 0.3) ctx.c.rapport = Math.max(-2, (ctx.c.rapport||0) - 1);
+   troupeEvResolve(ctx, neglect, `口出しはしなかった。${Y.name}と${en}は、そのあとも口をきかず、舞台の呼吸まで噛み合わなくなってしまった。`);
+  }});
+  troupeEvShow(ctx, '若手の不満', `${open}<br><br>${reply}<br><br>気づけば、二人の言い合いに、周りの団員たちも手を止めていた。`, ch);
  }},
  festival: { modes:['stay'], weight:2, bad:false, run(ctx){
   const gp = 4 + Math.floor(Math.random()*7);
@@ -22241,8 +22859,16 @@ function wildChartGet(key){
  }
  return PC._wildChart[key];
 }
+// 領地の周辺マップは、荒野に入っていなくても（記録室の一覧などで）登録されるようにする
+function wildMapEnsure(key){
+ if(typeof key === 'string' && key.indexOf('fief:') === 0 && !WILD_MAPS[key]) fiefWildRegister(key.slice(5));
+ return WILD_MAPS[key];
+}
 function wildRouteLabel(key){
+ wildMapEnsure(key);
+ if(WILD_MAPS[key] && WILD_MAPS[key].fief){ const _c = getFiefCharter(WILD_MAPS[key].fief); return `${_c ? fiefDisplayName(_c) : '領地'}の周辺`; }
  if(WILD_MAPS[key] && WILD_MAPS[key].solo) return `${(TOWNS[WILD_MAPS[key].solo] || {}).name || WILD_MAPS[key].solo}の東の山岳地帯`;
+ if(String(key).indexOf('fief:') === 0) return '領地の周辺';   // 領地がなくなっていても、おかしな名前にしない
  const p = key.split('__').map(id=>(TOWNS[id] || {}).name || id);
  return `${p[0]}〜${p[1]}間の荒野`;
 }
@@ -22285,6 +22911,7 @@ function wildIconSvg(kind, x, y, S, faint){
 }
 // そのマスに出すアイコン。{kind, faint} か null。町＝街道の両端（記録されていれば）、場所＝立ったマス、城塞・塔＝見えただけでも薄く
 function wildCellIcon(map, c, r, bits){
+ if(map.fief) return (c === map.start[0] && r === map.start[1] && (bits & 1)) ? {kind:'town', faint:false} : null;   // 領地の周辺：領地のマスに町と同じアイコン
  if(r === 5 && (c === 0 || (c === map.w - 1 && !map.solo)) && (bits & 1)) return {kind:'town', faint:false};
  const o = map.objects[r] && map.objects[r][c];
  const site = o && !/\d/.test(o) && map.sites && map.sites[o];
@@ -22297,6 +22924,7 @@ function wildCellIcon(map, c, r, bits){
 // 地図の下に出す名前の一覧（町・見つけた場所）
 function wildChartNames(map, key, list){
  const ids = key.split('__'), towns = [], sites = [];
+ if(map.fief){ const _c = getFiefCharter(map.fief); return `<br>領地：${_c ? fiefDisplayName(_c) : '領地'}`; }
  list.forEach(o=>{
   if(o.r === 5 && (o.c === 0 || (o.c === map.w - 1 && !map.solo)) && (o.bits & 1)){ const id = ids[o.c === 0 ? 0 : 1]; towns.push((TOWNS[id] || {}).name || id); }
   const ch = map.objects[o.r] && map.objects[o.r][o.c];
@@ -22342,7 +22970,7 @@ function wildTexGrid(t, v){
  if(ground === '.'){
   fill(.55, .8, .95);
   for(let k = 0; k < 5; k++){ const x = rn(1, 13), y = rn(3, 14); put(x, y, pal[3]); put(x - 1, y - 1, pal[3]); put(x + 1, y - 1, pal[3]); }
-  if(r() < .3) put(rn(2, 13), rn(2, 13), '#c8b060');
+  if(r() < .3){ rn(2, 13); rn(2, 13); }   // 黄色い点は描かない（乱数の流れは変えず、ほかの模様の位置を保つ）
   if(t === 't') stamp(WILD_TREE, rn(2, 4), rn(1, 3), WILD_TREE_COL);
  } else if(ground === 'T'){
   fill(.6, .9, 1);
@@ -22457,6 +23085,7 @@ function wildChartTilesHtml(key, cells, cur, all, mini){
   + `<div style="margin-top:8px;color:#a89880;font-size:calc(var(--font-sm) - 1px);line-height:1.8">${legend}${wildChartNames(map, key, list)}</div>`;
 }
 function wildChartHtml(key, cells, cur, all, mini){
+ wildMapEnsure(key);
  return wildChartTilesHtml(key, cells, cur, all, mini);
 }
 function wildChartOpen(){
@@ -22565,6 +23194,7 @@ function wildTxt(){
   }
  }
  if(_siteFirst) h += _terrainDesc;
+ if(map.fief) h += fiefWildSquareHtml(map, w);
  { const _hh = wildHermitAt(w); if(_hh) h += `<span style="color:#d8c8a0">${_hh.ruined ? '荒れ果てた庵が建っている。' : '建てた庵「' + _hh.name + '」がある。'}</span><br><br>`; }
  const food = PC._food || 0;
  const foodCol = food <= 0 ? '#e08060' : (food <= 10 ? '#e0a060' : '#c8b8a0');
@@ -22597,8 +23227,10 @@ function wildChoices(){
  }
  // 街道のない地図：入口のマスから、入ってきた町へ戻れる
  if(map.solo && w.col === map.start[0] && w.row === map.start[1]){
-  out.push({label: `${(TOWNS[map.solo] || {}).name || map.solo}の町へ戻る`, fn:()=>wildEnterTown(map.solo)});
+  if(map.fief) out.push({label: '領地へ戻る', fn:()=>fiefWildLeave()});
+  else out.push({label: `${(TOWNS[map.solo] || {}).name || map.solo}の町へ戻る`, fn:()=>wildEnterTown(map.solo)});
  }
+ out.push(...fiefWildChoices());
  // 荒野のダンジョン（丘を掘り抜いた遺跡など）の入口
  out.push(...hruinWildChoices());
  out.push(...hshrineWildChoices());
@@ -22683,6 +23315,7 @@ const WILD_TERRAIN_REGION = {
 // 荒野の風景描写・遭遇の地方：地形ごとの地方（WILD_TERRAIN_REGION）を基本にするが、
 // その経路の両端の町の地方でなければ、近いほうの端の町の地方にする（ザハラ〜カザーヌ間でドラクリムの描写が出ないように）
 function wildRegionFor(key, terrain, col){
+ if(WILD_MAPS[key] && WILD_MAPS[key].fief) return WILD_MAPS[key].region;
  const reg = WILD_TERRAIN_REGION[terrain] || null;
  if(!reg) return null;
  const p = key.split('__');
@@ -22738,6 +23371,8 @@ function wildRoadWalk(f, nc, nr, sd, slow, stuck, winterRough){
   // NPCの城のあるマスに着いたら、領主の騎兵に追い出される
   const castle = wildCastleAt(map, nc, nr);
   if(castle) wildCastleBegin(castle, _pc, _pr);
+  // 領地の周辺：脅威（野盗のキャンプ・魔物の巣）のあるスクエアに着いたら、出会う
+  if(map.fief) fiefThreatArrive(map, nc, nr);
  }, 500);
  const ts = travelState;
  if(ts){
@@ -22751,7 +23386,8 @@ function wildRoadWalk(f, nc, nr, sd, slow, stuck, winterRough){
    ts._wildT = dest.t;                                     // 採集の量（砂漠・雪原は少ない）
    ts._wildOff = true;                                     // 街道の外（道を含む文言・商人・NPC率の制御）
   }
-  if(map.solo){   // 街道のない地図：この地図専用の遭遇表
+  if(map.fief){ ts._wildRegion = map.region; }
+  else if(map.solo){   // 街道のない地図：この地図専用の遭遇表
    ts._wildRegion = 'draklim_region';
    ts._wildPool = wildSoloPool(map, dest.t, nc, nr);
   }
@@ -22889,7 +23525,8 @@ function wildHunt(){
   ts._wildRegion = wildRegionFor(w.key, cell.t, w.col);
   ts._wildCount9 = true;
   ts._wildOff = true;
-  if(map.solo){
+  if(map.fief){ ts._wildRegion = map.region; }
+  else if(map.solo){
    ts._wildRegion = 'draklim_region';
    ts._wildPool = wildSoloPool(map, cell.t, w.col, w.row);
   }
@@ -22944,6 +23581,7 @@ function wildHermitStorageEmpty(h){
 // 建てられるか。建てられないときは false
 function wildHermitCanBuild(w){
  const map = WILD_MAPS[w.key]; const c = wildCell(map, w.col, w.row);
+ if(map.fief) return false;   // 領地の周辺には建てられない
  if(!c || c.def.block || c.t === '=' || c.t === '%' || WILD_HERMIT_COST[c.t] == null) return false;
  if(c.o !== '.' && !/^[0-9]$/.test(c.o)) return false;
  if(wildHermitAt(w)) return false;
@@ -23067,7 +23705,8 @@ function wildHermitWork(days, storyText, barLabel, endLabel, withHermit, done){
   ts._wildRegion = wildRegionFor(w.key, cell.t, w.col);
   ts._wildCount9 = true;
   ts._wildOff = true;
-  if(map.solo){
+  if(map.fief){ ts._wildRegion = map.region; }
+  else if(map.solo){
    ts._wildRegion = 'draklim_region';
    ts._wildPool = wildSoloPool(map, cell.t, w.col, w.row);
   }
@@ -23695,6 +24334,273 @@ function wildReturn(back){
   travelState.toId = toId;
  }
  travelLog(`<span style="color:#f0ece0">街道に戻り、旅を再開した。</span>`);
+}
+
+// ══════════════════════════════════════════
+// 領地の周辺マップ（7×7・領地ができた時に一度だけ生成して固定）
+// 領地は中央（3,3）。領民の数で、領地へ直接影響するスクエアの範囲が変わる（100人未満＝半径1／300人未満＝半径2／300人以上＝半径3）。
+// 各スクエアには脅威（野盗のキャンプ・魔物の巣）が置かれることがある。討伐するか、踏査して確かめたスクエアが「制圧済み」。
+// 範囲内の制圧済みの割合＝治安。治安は、領民の信頼度（毎年の見直し）と税収（毎月）に響く。
+// 討伐した脅威は、5年ごとに16%で再び湧く（防壁・見張り塔・警備詰め所で確率が下がる）。荒野の庵は建てられない。
+// データ：PC.properties[fiefId].wildMap = {terrain:[7行], th:{'列,行':{kind,nest,cleared,nextRoll}}, sv:{'列,行':1}, region}
+// ══════════════════════════════════════════
+const FIEF_WILD_N = 7, FIEF_WILD_C = 3;
+const FIEF_WILD_RESPAWN_DAYS = 1825;      // 5年
+const FIEF_WILD_RESPAWN_RATE = 0.16;
+const FIEF_WILD_GUARD = {rampart:0.04, watchtower:0.04, guardpost:0.04};   // 施設ごとの再湧きの低下
+const FIEF_WILD_THREAT_RATE = [0, 0.12, 0.25, 0.40];                        // 中心からの距離ごとの脅威の置かれやすさ
+const FIEF_WILD_BLOCK = {'^':1, '#':1, '~':1};
+const FIEF_WILD_MIX = {
+ khazan_region:   [['.',50],['t',25],[':',15],['n',5],['T',5]],
+ elmaria_region:  [['T',35],['t',25],['.',20],['%',15],['n',5]],
+ zahara_region:   [['s',55],[':',25],['n',10],['.',10]],
+ draklim_region:  [['n',40],[':',30],['.',12],['t',10],['^',8]],
+ valdheim_region: [['*',50],['n',20],['t',10],[':',10],['.',5],['^',5]],
+ marea_region:    [['.',40],['t',25],['w',20],[':',15]],
+};
+function _fiefWildHash(s){ let h = 2166136261; for(let i = 0; i < s.length; i++){ h = Math.imul(h ^ s.charCodeAt(i), 16777619); } return h >>> 0; }
+function fiefWildGenerate(fiefId, regionKey){
+ const rng = _ijuRng(_fiefWildHash(String(fiefId)));
+ const mix = FIEF_WILD_MIX[regionKey] || FIEF_WILD_MIX.khazan_region;
+ const easy = mix.filter(x=>x[0] === '.' || x[0] === 't' || x[0] === ':');
+ const pick = list=>{ const tot = list.reduce((s,x)=>s + x[1], 0); let r = rng() * tot; for(const x of list){ r -= x[1]; if(r < 0) return x[0]; } return list[0][0]; };
+ const N = FIEF_WILD_N, C = FIEF_WILD_C;
+ const g = [];
+ for(let r = 0; r < N; r++){ const row = []; for(let c = 0; c < N; c++){
+  const d = Math.max(Math.abs(c - C), Math.abs(r - C));
+  row.push(d === 0 ? '.' : (d <= 1 ? pick(easy.length ? easy : [['.',1]]) : pick(mix)));
+ } g.push(row); }
+ // 通れないマス（山脈など）で、通れるマスが領地から行けなくなったら、すべて丘陵にする
+ const reach = ()=>{
+  const seen = {}, q = [[C, C]]; seen[C + ',' + C] = 1;
+  while(q.length){ const [c, r] = q.shift(); for(let dr = -1; dr <= 1; dr++) for(let dc = -1; dc <= 1; dc++){
+   const nc = c + dc, nr = r + dr; if(nc < 0 || nr < 0 || nc >= N || nr >= N || seen[nc + ',' + nr] || FIEF_WILD_BLOCK[g[nr][nc]]) continue;
+   seen[nc + ',' + nr] = 1; q.push([nc, nr]); } }
+  return seen;
+ };
+ const seen = reach();
+ let lost = false;
+ for(let r = 0; r < N; r++) for(let c = 0; c < N; c++) if(!FIEF_WILD_BLOCK[g[r][c]] && !seen[c + ',' + r]) lost = true;
+ if(lost) for(let r = 0; r < N; r++) for(let c = 0; c < N; c++) if(FIEF_WILD_BLOCK[g[r][c]]) g[r][c] = 'n';
+ // 魔物の巣の住人：地方の魔物表から（盗賊の類は除く）
+ const _all = (HUNT_MONSTER_TABLE[regionKey] || HUNT_MONSTER_TABLE.khazan_region).filter(m=>!/山賊|盗賊/.test(m.name));
+ const tbl = _all.filter(m=>(m.mr || 0) <= 100).length ? _all.filter(m=>(m.mr || 0) <= 100) : _all;   // 領地のそばの巣は、手に負えない大物は除く
+ const th = {};
+ for(let r = 0; r < N; r++) for(let c = 0; c < N; c++){
+  if(FIEF_WILD_BLOCK[g[r][c]] || (c === C && r === C)) continue;
+  const d = Math.max(Math.abs(c - C), Math.abs(r - C));
+  if(rng() >= FIEF_WILD_THREAT_RATE[d]) continue;
+  if(rng() < 0.5) th[c + ',' + r] = {kind:'bandit', cleared:null, nextRoll:null};
+  else {
+   const tot = tbl.reduce((s,m)=>s + (m.weight || 1), 0); let x = rng() * tot, nm = tbl[0].name;
+   for(const m of tbl){ x -= (m.weight || 1); if(x < 0){ nm = m.name; break; } }
+   th[c + ',' + r] = {kind:'nest', nest:nm, cleared:null, nextRoll:null};
+  }
+ }
+ return {terrain:g.map(r=>r.join('')), th, sv:{}, region:regionKey};
+}
+function fiefWildEnsure(fiefId){
+ const prop = PC.properties && PC.properties[fiefId];
+ if(!prop) return null;
+ if(!prop.wildMap){
+  const ch = getFiefCharter(fiefId);
+  prop.wildMap = fiefWildGenerate(fiefId, (ch && ch.regionKey) || 'khazan_region');
+ }
+ return prop.wildMap;
+}
+// 荒野の地図として登録する（保存されるのは prop.wildMap だけ。読み込み後・入るたびに作り直す）
+function fiefWildRegister(fiefId){
+ const wm = fiefWildEnsure(fiefId);
+ if(!wm) return null;
+ const key = 'fief:' + fiefId;
+ WILD_MAPS[key] = {key, heading:'E', dps:1, terrain:wm.terrain.slice(), objects:wm.terrain.map(r=>'.'.repeat(r.length)), sites:{},
+  solo:key, fief:fiefId, region:wm.region, start:[FIEF_WILD_C, FIEF_WILD_C], h:FIEF_WILD_N, w:FIEF_WILD_N, k:0};
+ return WILD_MAPS[key];
+}
+function fiefWildRegisterAll(){
+ Object.keys(PC.properties || {}).forEach(id=>{ if(PC.properties[id] && PC.properties[id].wildMap) fiefWildRegister(id); });
+}
+function fiefWildRadius(pop){ return pop >= 300 ? 3 : (pop >= 100 ? 2 : 1); }
+function fiefWildRespawnRate(prop){
+ let p = FIEF_WILD_RESPAWN_RATE;
+ (prop.facilities || []).forEach(id=>{ p -= (FIEF_WILD_GUARD[id] || 0); });
+ return Math.max(0, p);
+}
+// 討伐した脅威の再湧き（5年ごとに判定）
+function fiefWildRespawnTick(prop){
+ const wm = prop && prop.wildMap; if(!wm) return;
+ const now = GAME_TIME.totalDays;
+ Object.keys(wm.th).forEach(k=>{
+  const t = wm.th[k];
+  while(t.cleared != null && t.nextRoll != null && t.nextRoll <= now){
+   if(Math.random() < fiefWildRespawnRate(prop)){ t.cleared = null; t.nextRoll = null; }
+   else t.nextRoll += FIEF_WILD_RESPAWN_DAYS;
+  }
+ });
+}
+function fiefWildThreat(wm, c, r){ return wm.th[c + ',' + r] || null; }
+function fiefWildThreatActive(t){ return !!t && t.cleared == null; }
+// 治安（0〜1）＝直接影響する範囲のうち、制圧済み（踏査済み・脅威を討伐済み）のスクエアの割合
+function fiefWildSecurity(prop){
+ if(!prop) return 1;
+ const wm = fiefWildEnsure(Object.keys(PC.properties).find(k=>PC.properties[k] === prop));
+ if(!wm) return 1;
+ fiefWildRespawnTick(prop);
+ const R = fiefWildRadius(prop.population || 0), C = FIEF_WILD_C;
+ let total = 0, ok = 0;
+ for(let r = C - R; r <= C + R; r++) for(let c = C - R; c <= C + R; c++){
+  if(c === C && r === C) continue;
+  if(FIEF_WILD_BLOCK[wm.terrain[r][c]]) continue;
+  total++;
+  const t = fiefWildThreat(wm, c, r);
+  if(t ? !fiefWildThreatActive(t) : !!wm.sv[c + ',' + r]) ok++;
+ }
+ return total ? ok / total : 1;
+}
+function fiefWildTrustAdj(prop){ return Math.round((fiefWildSecurity(prop) - 0.5) * 20); }   // −10〜+10
+function fiefWildTaxMult(prop){ return 0.8 + 0.3 * fiefWildSecurity(prop); }                    // 0.8〜1.1
+function fiefWildSecurityLabel(sec){
+ return sec >= 0.9 ? '平穏そのものだ' : (sec >= 0.6 ? '落ち着いている' : (sec >= 0.3 ? '不安が残っている' : '荒れている'));
+}
+function fiefWildPlazaHtml(prop){
+ if(!prop || prop.population == null) return '';
+ const sec = fiefWildSecurity(prop);
+ return `<br><span style="color:#c8b8a0;font-size:calc(var(--font-sm) - 1px)">周辺の治安：${fiefWildSecurityLabel(sec)}</span>`;
+}
+// 領地の広場から、周辺の荒野へ出る
+function fiefWildEnter(townKey){
+ const c = getFiefCharterByAnchor(townKey);
+ if(!c) return;
+ const fiefId = c.fiefId;
+ const map = fiefWildRegister(fiefId);
+ if(!map) return;
+ fiefWildRespawnTick(PC.properties[fiefId]);
+ PC._wild = {
+  key: map.key, fromId: c.anchorTownId, toId: c.anchorTownId, solo: true, rev: false, cross: false, fief: fiefId, fiefKey: townKey,
+  col: map.start[0], row: map.start[1], frac: 0,
+  travel: {totalDays: 0, daysDone: 0, method: 'walk'},
+  days: 0, startDay: GAME_TIME.totalDays, quake: 1,
+  msg: `${fiefDisplayName(c)}を発ち、周辺の荒野へ足を踏み入れた。`,
+ };
+ wildMarkVisited();
+ go('WILDERNESS');
+}
+function fiefWildLeave(){
+ const w = PC._wild;
+ if(!w) return;
+ const k = w.fiefKey;
+ PC._wild = null;
+ hideTravelProgress();
+ GAME_TIME.hour = Math.floor(Math.random() * 24);
+ updateHUD();
+ showFiefPlaza(k);
+}
+function fiefWildData(w){
+ const prop = w && w.fief && PC.properties && PC.properties[w.fief];
+ return prop ? {prop, wm: fiefWildEnsure(w.fief)} : null;
+}
+function fiefThreatName(t){ return t.kind === 'bandit' ? '野盗のキャンプ' : `${t.nest}の巣`; }
+// いまのスクエアの様子（荒野の画面に出す）
+function fiefWildSquareHtml(map, w){
+ const d = fiefWildData(w);
+ if(!d || (w.col === FIEF_WILD_C && w.row === FIEF_WILD_C)) return '';
+ const t = fiefWildThreat(d.wm, w.col, w.row);
+ let s = '';
+ if(t && fiefWildThreatActive(t)) s = t.kind === 'bandit' ? '野盗が根城にしているらしく、焚き火の煙の匂いが漂っている。' : `獣の臭いが濃い。${t.nest}の巣穴が近くにあるようだ。`;
+ else if(t) s = `${fiefThreatName(t)}があった跡。今は静まり返っている。`;
+ else if(d.wm.sv[w.col + ',' + w.row]) s = '踏査を済ませたあたりだ。脅威の気配はない。';
+ else s = 'まだ踏査していないあたりだ。';
+ return `<span style="color:#d8c8a0;font-size:calc(var(--font-sm) - 1px)">${s}</span><br><br>`;
+}
+// 荒野の画面の選択肢：領地へ戻る・襲撃する・踏査する
+function fiefWildChoices(){
+ const w = PC._wild;
+ if(!w || !w.fief) return [];
+ const d = fiefWildData(w);
+ if(!d) return [];
+ const out = [];
+ if(w.col === FIEF_WILD_C && w.row === FIEF_WILD_C) return out;
+ const t = fiefWildThreat(d.wm, w.col, w.row);
+ if(t && fiefWildThreatActive(t)) out.push({label:` ${fiefThreatName(t)}を襲撃する`, fn:()=>fiefThreatFight(w.col, w.row)});
+ else if(!t && !d.wm.sv[w.col + ',' + w.row]) out.push({label:' このあたりを踏査する（1日）', fn:()=>fiefWildSurvey()});
+ return out;
+}
+function fiefWildSurvey(){
+ const w = PC._wild; if(!w || !w.fief) return;
+ const d = fiefWildData(w); if(!d) return;
+ const c = w.col, r = w.row;
+ wildHermitWork(1, 'このあたりを歩いて回り、脅威がないか確かめる…', '踏査している', ' 踏査を終える', false, (n, ts)=>{
+  d.wm.sv[c + ',' + r] = 1;
+  w.msg = '一日かけて、このあたりを踏査した。脅威の気配はない。' + (wildNotesHtml(ts) ? '<br>' + wildNotesHtml(ts) : '');
+  go('WILDERNESS');
+ });
+}
+// スクエアに着いたとき、脅威がいれば出会う
+function fiefThreatArrive(map, c, r){
+ const w = PC._wild;
+ const d = fiefWildData(w);
+ if(!d) return;
+ const t = fiefWildThreat(d.wm, c, r);
+ if(!t || !fiefWildThreatActive(t)) return;
+ renderChoices([]);
+ const intro = t.kind === 'bandit'
+  ? '木立の向こうから、かすかな物音と煙の匂いがする。気配を探ると、野盗たちが根城にしているらしい。'
+  : `獣の臭いが鼻をつく。茂みの奥に、${t.nest}の巣穴が見つかった。`;
+ wildCampStory(`<div style="border-top:1px solid var(--panel2);margin-top:10px;padding-top:10px;color:#d8c8a0">${intro}</div>`);
+ scrollToTop();
+ renderChoices([
+  {label:` ${fiefThreatName(t)}を襲撃する`, fn:()=>fiefThreatFight(c, r)},
+  {label:' 今は手を出さない', fn:()=>{ w.msg = `${fiefThreatName(t)}には手を出さず、その場を離れた。`; go('WILDERNESS'); }},
+ ]);
+}
+function fiefThreatFight(c, r){
+ const w = PC._wild; if(!w) return;
+ const d = fiefWildData(w); if(!d) return;
+ const t = fiefWildThreat(d.wm, c, r);
+ if(!t || !fiefWildThreatActive(t)) return;
+ renderChoices([]);
+ scrollToTop();
+ const finish = (head, parts, extra)=>{
+  t.cleared = GAME_TIME.totalDays; t.nextRoll = t.cleared + FIEF_WILD_RESPAWN_DAYS;
+  updateHUD();
+  wildCampStory(`<span style="color:#f0ece0">${head}</span><br><br>`
+   + (parts.length ? `<span style="color:#e8e4d8">${parts.join('<br>')}</span><br>` : '')
+   + `<span style="color:#c8b8a0">これで、領地の周辺は少し安全になった。</span>`, true);
+  renderChoices([{label:'▶ OK', fn:()=>{ if(PC._wild) PC._wild.msg = ''; go('WILDERNESS'); }}]);
+ };
+ if(t.kind === 'bandit'){
+  const gang = wildCampBuildGang();
+  startCombatNPC({
+   enemies: gang, canFlee: true, fleeTo: 'WILDERNESS', win: '__noop__', lose: 'DEAD',
+   onWin: ()=>{
+    let gold = 0, sp = 0, cp = 0;
+    gang.forEach(e=>{ gold += (e.gold||0); sp += (e.sp||0); cp += (e.cp||0); });
+    const parts = [];
+    const loot = [];
+    if(gold > 0){ gainGPAll(gold); loot.push(`${gold}GP`); }
+    if(sp > 0){ gainSPAll(sp); loot.push(`${sp}SP`); }
+    if(cp > 0){ gainCPAll(cp); loot.push(`${cp}CP`); }
+    if(loot.length) parts.push(`野盗の所持品：${loot.join('・')}`);
+    const power = gang.reduce((s,e)=>s+((e.st||10)+(e.lk||10)+(e.dex||10)), 0);
+    parts.push(`キャンプの蓄え：${generateTreasure(power)}`);
+    const fd = d6() + d6(); PC._food = (PC._food || 0) + fd; parts.push(`食料を見つけた。（食料+${fd}日分）`);
+    finish('野盗のキャンプを制圧した', parts);
+   },
+  });
+ } else {
+  const tbl = HUNT_MONSTER_TABLE[d.wm.region] || HUNT_MONSTER_TABLE.khazan_region;
+  const m = tbl.find(x=>x.name === t.nest) || tbl[0];
+  const n = m.minApp + Math.floor(Math.random() * (m.maxApp - m.minApp + 1));
+  const enemies = Array.from({length:n}, ()=>({name:m.name, mr:m.mr, curMR:m.mr, armor:m.armor || 0}));
+  startCombat({
+   name: n > 1 ? `${m.name}×${n}` : m.name, enemies, armor: m.armor || 0, isWarrior: false, canFlee: true, fleeTo: 'WILDERNESS',
+   win: '__noop__', lose: 'DEAD',
+   onWin: ()=>{
+    const parts = [`巣穴を調べた。`, `巣の蓄え：${generateTreasure(n * 30)}`];
+    finish(`${m.name}の巣を制圧した`, parts);
+   },
+  });
+ }
 }
 
 // ── 町から直接、荒野へ出る（旅に出るメニューの「荒野へ出る」）──
@@ -28721,7 +29627,7 @@ function arcEProbe(id, back){
  renderChoices([]);
  setupSavingRoll({
   attr:'iq', level:2, label:'言葉を吟味する',
-  onSuccess(){ arcHideDice(); a.probed = true; if(a.right === 'unjust') arcESwing(a, 1, 'doubt'); arcEOffer(a, back); },
+  onSuccess(){ arcHideDice(); a.probed = true; if(a.right === 'unjust') arcESwing(a, 2, 'doubt'); arcEOffer(a, back); },
   onFail(){    arcHideDice(); a.probed = true; arcStory(`<br><span style="color:#e0b0a0">気になる点は、見つけられなかった。</span>`); arcEOffer(a, back); },
  });
 }
@@ -28729,7 +29635,7 @@ function arcEAccept(id, back, advance){
  const a = arcFindById(id); if(!a){ go(back); return; }
  const now = GAME_TIME.totalDays;
  a.accepted = true; a.stage = 'ask'; a.ready = now; a.by = now + arcRand(70, 110);
- if(advance){ gainGP(a.advance); updateHUD(); arcESwing(a, -1, 'advance'); }
+ if(advance){ gainGP(a.advance); updateHUD(); arcESwing(a, -2, 'advance'); }
  else { arcEAddTag(a, 'no_advance'); }
  arcStory(`<span style="color:#e8e4d8">${a.owner.name}は小さく頷いた。${arcSayG(arcPersonaOf(a, 'owner'), '頼む。' + a.holder.name + 'の足取りは、' + arcTown(a.askTown) + 'の酒場あたりで聞けるかもしれん')}</span><br><br>`
   + (advance ? `<span style="color:#ffcc88">前金として${a.advance}GPを受け取った。</span>` : `<span style="color:#c0b098">前金は受け取らず、条件だけを聞いて引き受けた。</span>`), true);
@@ -28867,7 +29773,7 @@ function arcEGotItem(a){
 function arcEListen(id, back){
  const a = arcFindById(id); if(!a){ go(back); return; }
  const H = a.holder.name;
- arcESwing(a, 1, 'listened');
+ arcESwing(a, 2, 'listened');
  a.cstep = 'read';
  arcStory(`<span style="color:#e8e4d8">あなたは武器から手を離し、まず話を聞くことにした。${H}はしばらく黙っていたが、やがて、ぽつりぽつりと語り出した。</span><br><br>`
   + `<span style="color:#e8e4d8">${arcEHolderTale(a)}</span><br><br>`
@@ -28898,7 +29804,7 @@ function arcEWatch(id, back){
 function arcESeize(id, back){
  const a = arcFindById(id); if(!a){ go(back); return; }
  const H = a.holder.name;
- arcESwing(a, -1, 'seized');
+ arcESwing(a, -2, 'seized');
  const fight = (a.loc === 'shelter') || Math.random() < 0.5;
  if(!fight){
   a.cstep = 'read';
@@ -29028,7 +29934,7 @@ function arcEHunter(a, back){
 
 function arcEHunterAid(id, back){
  const a = arcFindById(id); if(!a){ go(back); return; }
- arcESwing(a, -1, 'aided_hunter'); a.cstep = 'meet';
+ arcESwing(a, -2, 'aided_hunter'); a.cstep = 'meet';
  arcStory(`<span style="color:#e8e4d8">あなたは${a.hunter.name}と並んで立ち、${a.holder.name}の逃げ道を塞ぐ約束をした。「品の始末は、そちらに任せる。先に町で待っている」と、${a.hunter.name}は言った。</span>`, true);
  arcEOk(back);
 }
@@ -29053,7 +29959,7 @@ function arcEHunterFight(id, back){
    const cur = arcFindById(id) || a;
    const L = arcCLoot(enemies);
    updateHUD();
-   arcESwing(cur, 1, 'beat_hunter'); cur.cstep = 'meet';
+   arcESwing(cur, 2, 'beat_hunter'); cur.cstep = 'meet';
    arcStory(`<span style="color:#f0ece0">決着がついた</span><br><br>`
     + `<span style="color:#e8e4d8">${cur.hunter.name}の一団を退けた。もう、${cur.owner.name}の手の者は、すぐには来られないだろう。</span><br>`
     + (L.parts.length ? `<span style="color:#e8e4d8">倒した相手の所持品：${L.parts.join('・')}</span><br>` : '')
@@ -29095,7 +30001,7 @@ function arcEHunterRoad(a, ts){
  };
  add(` ${Hn}に手を貸し、${H}の身柄を押さえる`, ()=>{
   const cur = arcFindById(id) || a;
-  arcESwing(cur, -1, 'aided_hunter'); cur.cstep = 'meet';
+  arcESwing(cur, -2, 'aided_hunter'); cur.cstep = 'meet';
   travelLog(`<span style="color:#e8e4d8"> ${Hn}と、${H}の逃げ道を塞ぐ約束をした。「品の始末は、そちらに任せる。先に町で待っている」</span>`);
   resume();
  });
@@ -29111,7 +30017,7 @@ function arcEHunterRoad(a, ts){
     const cur = arcFindById(id) || a;
     const L = arcCLoot(enemies);
     updateHUD();
-    arcESwing(cur, 1, 'beat_hunter'); cur.cstep = 'meet';
+    arcESwing(cur, 2, 'beat_hunter'); cur.cstep = 'meet';
     const savedLog = document.getElementById('travel-log-wrap');
     const savedLogHTML = savedLog ? savedLog.outerHTML : '';
     document.getElementById('text-win').style.display = '';
@@ -31241,8 +32147,9 @@ function getRegionConditionExternalDelta(regionKey){
  // 混沌の根城：活動中（未討伐・NPCにも未討伐）は治安・住民流出に継続的な圧力
  const nest = PC._chaosNest;
  if(nest && nest.nestTownId && !nest.defeatedByNPC && !nest.cleared && getRegionKey(nest.nestTownId) === regionKey){
-  d.unrest += 3.5; // 2026年10月2日：危機的到達率を上げるため3→3.5に調整
-  d.exodus += 1.2; // 同時に1→1.2に調整
+  const _ls = 1 - segLocalShare(nest.nestTownId); // 区間オフセット層：一部は街道・町の補正値側へ（applySegmentExternalPressure）
+  d.unrest += 3.5 * _ls; // 2026年10月2日：危機的到達率を上げるため3→3.5に調整
+  d.exodus += 1.2 * _ls; // 同時に1→1.2に調整
  }
  // 巣窟ダンジョン：何かが巣食っている間（themeIdが設定されている間）、治安にわずかな圧力
  // 2026年10月4日：巣窟は一度テーマが付くと討伐されるまで半永久的に圧力を出し続ける
@@ -31252,12 +32159,12 @@ function getRegionConditionExternalDelta(regionKey){
  REGION_CONDITION_LAIR_TOWNS.forEach(({key, townId})=>{
   const dungeon = PC[key];
   if(dungeon && dungeon.themeId && getRegionKey(townId) === regionKey){
-   d.unrest += 0.6;
+   d.unrest += 0.6 * (1 - segLocalShare(townId));
   }
  });
  // 廃墟に何かが棲みついている間は、治安にわずかな圧力（集落の盛衰）
  const _sr = PC._settlements && PC._settlements[regionKey];
- if(_sr) _sr.ruins.forEach(ru=>{ if(ru.lair && ru.lair.themeId) d.unrest += 0.3; });
+ if(_sr) _sr.ruins.forEach(ru=>{ if(ru.lair && ru.lair.themeId) d.unrest += 0.3 * (1 - segLocalShare(ru.parentId)); });
  // PCの手配度：この地方のいずれかの町で手配度が高い（中）ほど、治安に圧力（PC自身が脅威になっている）
  const towns = REGIONS[regionKey] || [];
  let worstTier = 'low';
@@ -31266,8 +32173,9 @@ function getRegionConditionExternalDelta(regionKey){
   if(tier === 'high') worstTier = 'high';
   else if(tier === 'mid' && worstTier !== 'high') worstTier = 'mid';
  });
- if(worstTier === 'high') d.unrest += 2.3; // 2026年10月2日：危機的到達率を上げるため2→2.3に調整
- else if(worstTier === 'mid') d.unrest += 1.15; // 同時に1→1.15に調整
+ // 区間オフセット層：手配された町につながる街道へ一部を移す分、地方側は(1-share)倍にする
+ if(worstTier === 'high') d.unrest += 2.3 * (1 - SEG_COND.shift); // 2026年10月2日：危機的到達率を上げるため2→2.3に調整
+ else if(worstTier === 'mid') d.unrest += 1.15 * (1 - SEG_COND.shift); // 同時に1→1.15に調整
  return d;
 }
 
@@ -31414,12 +32322,15 @@ function checkRegionConditionTick(){
    // NPCの英雄的介入判定（悪化が長引いた地方をPCとは無関係に収拾することがある）
    stepRegionConditionHero(regionKey);
   });
+  // 区間オフセット層：減衰→局所化した外的圧力の加算（月1回）
+  decaySegmentCondition();
+  applySegmentExternalPressure();
  }
  PC._regionConditionLastKey = nowKey;
 }
 
 // 依頼達成時の増減量（§6の点数表）。地方内配達=物流-2、護衛=物流-6、討伐=治安-3〜-4、賞金首=治安-5〜-8
-function applyRegionConditionQuestDelta(townId, qtype){
+function applyRegionConditionQuestDelta(townId, qtype, toTownId){
  const regionKey = getRegionKey(townId);
  if(!regionKey || !REGION_CONDITION_SCOPE.includes(regionKey)) return;
  ensureRegionCondition();
@@ -31429,12 +32340,18 @@ function applyRegionConditionQuestDelta(townId, qtype){
  // §6の点数表の半分 → さらに宅配・護衛を1/5に調整（2026年10月改訂）
  if(qtype === 'delivery_local'){
   c.logi = clamp(c.logi - 0.2); // 元-2の半分の1/5
+  segQuestPath(townId, toTownId, 'logi', 0.2);
  } else if(qtype === 'escort'){
   c.logi = clamp(c.logi - 0.6); // 元-6の半分の1/5
+  segQuestPath(townId, toTownId, 'logi', 0.6);
  } else if(qtype === 'hunt'){
-  c.unrest = clamp(c.unrest - (3 + Math.floor(Math.random()*2))/2); // 元-3〜-4の半分（-1.5〜-2）
+  const _a = (3 + Math.floor(Math.random()*2))/2; // 元-3〜-4の半分（-1.5〜-2）
+  c.unrest = clamp(c.unrest - _a);
+  segQuestTown(townId, 'unrest', _a);
  } else if(qtype === 'bounty'){
-  c.unrest = clamp(c.unrest - (5 + Math.floor(Math.random()*4))/2); // 元-5〜-8の半分（-2.5〜-4）
+  const _a = (5 + Math.floor(Math.random()*4))/2; // 元-5〜-8の半分（-2.5〜-4）
+  c.unrest = clamp(c.unrest - _a);
+  segQuestTown(townId, 'unrest', _a);
  }
  // 危機的状況からのPC主導の回復を記録する（2026年10月2日追加）。
  // この地方が一度でも「危機的」に達していて、今回の依頼達成によって
@@ -31453,10 +32370,288 @@ function regionConditionRewardMult(regionKey, metric){
  return [1.0, 1.1, 1.2, 1.3][regionConditionStageIndex(score)];
 }
 
+// ══════════════════════════════════════════
+// 区間オフセット層（2026年12月）
+// 地方の値（PC._regionCondition）はそのままに、街道(ROUTES)ごとの補正値と町ごとの流出補正値を重ねる。
+//  実効値 = 地方値 + 補正値（0〜100にクランプ）。補正値は±max、毎月decay倍で0へ戻る。
+//  巣窟・遺跡・根城・手配度の圧力は share の割合を地方側から外して、つながる街道/町の補正値へ gain倍で移す。
+//  【バランス予想】地方側の圧力が約半分になるので、地方値の平衡点は下がり危機的到達率はやや下がる。
+//   補正値側は局所的に大きく振れる（根城の街道で+20前後）。要調整：share/gainは実測して決める。
+//  海路・荒野・領地周辺は対象外（地方値のまま）。
+// ══════════════════════════════════════════
+// share：街道の補正値へ加える割合（gain倍して加算）／shift：地方側から減らす割合。
+// 2026年12月の実測（600か月×30回）：shift=0.5だと根城ありの地方で「危機的」到達が98%→0%、巣窟1つで不穏月が55%→24%に落ち、
+// 危機的到達率の調整（10月）を壊すため、shift=0（地方側は従来どおり全量、街道の補正値は上乗せ）にしている。
+const SEG_COND = { max:30, decay:0.85, share:0.5, gain:2, shift:0 };
+let _segPairs = null;
+function segPairs(){
+ if(_segPairs) return _segPairs;
+ _segPairs = {};
+ const ids = Object.keys(TOWNS);
+ Object.keys(ROUTES).forEach(key=>{
+  for(const t of ids){
+   if(key.startsWith(t+'_')){
+    const r = key.slice(t.length+1);
+    if(TOWNS[r]){ _segPairs[key] = [t, r]; break; }
+   }
+  }
+ });
+ return _segPairs;
+}
+function segKeyOf(a, b){
+ if(!a || !b) return null;
+ if(ROUTES[a+'_'+b]) return a+'_'+b;
+ if(ROUTES[b+'_'+a]) return b+'_'+a;
+ return null;
+}
+function segmentsOfTown(townId){
+ const out = [];
+ if(!townId) return out;
+ const pairs = segPairs();
+ Object.keys(pairs).forEach(k=>{
+  if(!pairs[k].includes(townId)) return;
+  const r = ROUTES[k];
+  if(!r || r.hasShip) return;
+  out.push(k);
+ });
+ return out;
+}
+function segLocalShare(townId){ return segmentsOfTown(townId).length ? SEG_COND.shift : 0; }
+function ensureSegmentCondition(){
+ if(!PC._segmentCondition) PC._segmentCondition = {};
+ if(!PC._townConditionOffset) PC._townConditionOffset = {};
+}
+function segOffset(key, axis){
+ const c = PC._segmentCondition && PC._segmentCondition[key];
+ return c ? (c[axis+'Offset'] || 0) : 0;
+}
+function segAdd(key, axis, delta){
+ if(!key) return;
+ ensureSegmentCondition();
+ const c = PC._segmentCondition[key] || (PC._segmentCondition[key] = { logiOffset:0, unrestOffset:0 });
+ const f = axis+'Offset';
+ c[f] = Math.max(-SEG_COND.max, Math.min(SEG_COND.max, (c[f]||0) + delta));
+}
+function townExodusOffset(townId){
+ const c = PC._townConditionOffset && PC._townConditionOffset[townId];
+ return c ? (c.exodusOffset || 0) : 0;
+}
+function townExodusAdd(townId, delta){
+ if(!townId) return;
+ ensureSegmentCondition();
+ const c = PC._townConditionOffset[townId] || (PC._townConditionOffset[townId] = { exodusOffset:0 });
+ c.exodusOffset = Math.max(-SEG_COND.max, Math.min(SEG_COND.max, (c.exodusOffset||0) + delta));
+ // 回復の噂のため、補正値が最も高かった値を覚えておく（噂を出したらリセット）
+ if(c.exodusOffset > (c.peak||0)) c.peak = c.exodusOffset;
+}
+function decaySegmentCondition(){
+ const dec = o=>{ Object.keys(o).forEach(k=>{ Object.keys(o[k]).forEach(f=>{ if(f === 'peak') return; o[k][f] *= SEG_COND.decay; if(Math.abs(o[k][f]) < 0.05) o[k][f] = 0; }); }); };
+ if(PC._segmentCondition) dec(PC._segmentCondition);
+ if(PC._townConditionOffset) dec(PC._townConditionOffset);
+}
+// 局所化した外的圧力を、月次tickで街道・町の補正値へ加える（地方側は getRegionConditionExternalDelta で減らしてある）
+function applySegmentExternalPressure(){
+ const sh = SEG_COND.share, g = SEG_COND.gain;
+ const toSegs = (townId, axis, amt)=>{ segmentsOfTown(townId).forEach(k=>segAdd(k, axis, amt*sh*g)); };
+ const nest = PC._chaosNest;
+ if(nest && nest.nestTownId && !nest.defeatedByNPC && !nest.cleared){
+  toSegs(nest.nestTownId, 'unrest', 3.5);
+  if(segmentsOfTown(nest.nestTownId).length) townExodusAdd(nest.nestTownId, 1.2*sh*g);
+ }
+ REGION_CONDITION_LAIR_TOWNS.forEach(({key, townId})=>{
+  const dg = PC[key];
+  if(dg && dg.themeId){
+   toSegs(townId, 'unrest', 0.6);
+   townExodusAdd(townId, 0.3*sh*g);   // 巣窟のある町は住民が少しずつ離れる（町の流出補正値。地方値には足さない）
+  }
+ });
+ REGION_CONDITION_SCOPE.forEach(rk=>{
+  const sr = PC._settlements && PC._settlements[rk];
+  if(sr) sr.ruins.forEach(ru=>{ if(ru.lair && ru.lair.themeId && TOWNS[ru.parentId]){ toSegs(ru.parentId, 'unrest', 0.3); townExodusAdd(ru.parentId, 0.15*sh*g); } });
+  (REGIONS[rk]||[]).forEach(t=>{
+   const tier = wantedTier(t);
+   // 手配された町では、PCを恐れて住民が離れる（流出補正値）
+   if(tier === 'high'){ toSegs(t, 'unrest', 2.3); townExodusAdd(t, 0.6*sh*g); }
+   else if(tier === 'mid'){ toSegs(t, 'unrest', 1.15); townExodusAdd(t, 0.3*sh*g); }
+  });
+ });
+}
+// 依頼達成による補正値の低下（地方値の低下はそのまま別途行う）
+function segQuestPath(fromId, toId, axis, amt){
+ if(!fromId || !toId || fromId === toId) return;
+ const path = findTownRoute(fromId, toId);
+ if(!path) return;
+ for(let i=0;i<path.length-1;i++) segAdd(segKeyOf(path[i], path[i+1]), axis, -amt*SEG_COND.gain);
+}
+function segQuestTown(townId, axis, amt){
+ // 討伐・賞金首で町が落ち着くと、住民の流出も和らぐ（町の流出補正値を半分の強さで下げる）
+ if(TOWNS[townId]) townExodusAdd(townId, -amt*0.5*SEG_COND.gain);
+ segmentsOfTown(townId).forEach(k=>segAdd(k, axis, -amt*SEG_COND.gain));
+}
+// 区間の実効値（基底は出発側の地方値）。区間が不明ならnull
+function segEffective(fromId, toId, axis){
+ const k = segKeyOf(fromId, toId);
+ if(!k || ROUTES[k].hasShip) return null;
+ const rk = getRegionKey(fromId);
+ if(!rk || !REGION_CONDITION_SCOPE.includes(rk)) return null;
+ const v = getRegionConditionScore(rk, axis) + segOffset(k, axis);
+ return Math.max(0, Math.min(100, v));
+}
+function regionConditionEncounterMultSeg(fromId, toId){
+ const v = segEffective(fromId, toId, 'unrest');
+ if(v == null) return null;
+ return [1.0, 1.3, 1.6, 2.0][regionConditionStageIndex(v)];
+}
+
 // 道中エンカウント率の段階的倍率（最大2.0倍）。治安悪化度を参照
 function regionConditionEncounterMult(regionKey){
  const score = getRegionConditionScore(regionKey, 'unrest');
  return [1.0, 1.3, 1.6, 2.0][regionConditionStageIndex(score)];
+}
+
+function regionConditionTavernNPCCountTown(townId){
+ const rk = getRegionKey(townId);
+ if(!rk || !REGION_CONDITION_SCOPE.includes(rk)) return regionConditionTavernNPCCount(rk);
+ const v = Math.max(0, Math.min(100, getRegionConditionScore(rk, 'exodus') + townExodusOffset(townId)));
+ return [3, 3, 2, 1][regionConditionStageIndex(v)];
+}
+// 町の流出の噂：実効流出が「悪化」以上なら、原因に応じた噂。補正値が高かった町が落ち着いたら回復の噂。
+// 同じ町の噂は10日以内に繰り返さない
+function getTownExodusRumor(townId){
+ const rk = getRegionKey(townId);
+ if(!rk || !REGION_CONDITION_SCOPE.includes(rk)) return null;
+ if(!PC._townRumorDay) PC._townRumorDay = {};
+ const today = GAME_TIME.totalDays;
+ const last = PC._townRumorDay[townId];
+ if(last != null && today - last < 10) return null;
+ const off = townExodusOffset(townId);
+ const eff = Math.max(0, Math.min(100, getRegionConditionScore(rk, 'exodus') + off));
+ const st = regionConditionStageIndex(eff);
+ const pick = a=>a[Math.floor(Math.random()*a.length)];
+ // 回復：補正値が一度しっかり上がり、いまは4割以下まで戻った
+ const c = PC._townConditionOffset && PC._townConditionOffset[townId];
+ if(c && (c.peak||0) >= 4 && off <= c.peak*0.4 && st <= 1){
+  c.peak = Math.max(0, off);
+  PC._townRumorDay[townId] = today;
+  return pick([
+   '一時は出ていく者ばかりだったが、このところ少しずつ人が戻ってきたそうだ。',
+   '空き家に、また灯りがともるようになった。この町も持ち直してきたらしい。',
+   '冒険者が顔を出すようになってきた。ようやく落ち着いたんだろうな。',
+  ]);
+ }
+ if(st < 2) return null;
+ // 原因の候補
+ const causes = [];
+ const nest = PC._chaosNest;
+ if(nest && nest.nestTownId === townId && !nest.defeatedByNPC && !nest.cleared) causes.push('nest');
+ if(REGION_CONDITION_LAIR_TOWNS.some(l=>l.townId === townId && PC[l.key] && PC[l.key].themeId)) causes.push('lair');
+ const tier = wantedTier(townId);
+ if(tier === 'high' || tier === 'mid') causes.push('wanted');
+ const cause = causes.length ? pick(causes) : null;
+ PC._townRumorDay[townId] = today;
+ if(cause === 'nest') return pick([
+  'あの根城が動き出してから、夜は誰も外を出歩かん。出ていく者が後を絶たないよ。',
+  '根城の連中が怖くて、家族を連れて町を出た者が何人もいる。']);
+ if(cause === 'lair') return pick([
+  '近くの巣窟が気味悪くてな。家族を連れて出ていった者もいる。',
+  '巣窟のせいで町の外が危ない。商いにならんと、店をたたんだ者もいる。']);
+ if(cause === 'wanted') return pick([
+  '物騒な話が絶えないからか、怖がって出ていく者もいるそうだ。',
+  'ある冒険者のせいで町が騒がしいと、荷をまとめた連中がいたよ。']);
+ return st >= 3
+  ? pick(['この町はもう長くないかもしれん。まともな連中は、ほとんど出ていった。',
+          '冒険者もめっきり見なくなった。残っているのは、行く当てのない者ばかりだ。'])
+  : pick(['最近、この町を出ていく者が増えたな。空き家が目立つようになった。',
+          'ここの酒場も、昔ほど冒険者が集まらなくなった。みんな他所へ流れちまう。']);
+}
+// 旅人の情報交換：いま旅している区間と、目的地につながる街道の様子を、実際に歩いてきた口ぶりで話す。
+// 荒野・領地周辺・海路では区間がないので null。同じ街道の噂は酒場と同じ10日間隔を共有する
+function getTravelSegmentRumor(){
+ const ts = (typeof travelState !== 'undefined') ? travelState : null;
+ if(!ts || ts._wildRegion || ts.method === 'ship') return null;
+ const f = ts._segFrom || ts.fromId, t = ts._segTo || ts.toId;
+ if(!f || !t) return null;
+ if(!PC._segRumorDay) PC._segRumorDay = {};
+ const today = GAME_TIME.totalDays;
+ const nm = id=>(TOWNS[id]||{name:id}).name;
+ const cand = [];
+ const addSeg = (a, b)=>{
+  const k = segKeyOf(a, b); if(!k) return;
+  const u = segEffective(a, b, 'unrest'), l = segEffective(a, b, 'logi');
+  if(u == null) return;
+  const last = PC._segRumorDay[k];
+  if(last != null && today - last < 10) return;
+  if(cand.some(x=>x.k === k)) return;
+  cand.push({k, a, b, us:regionConditionStageIndex(u), ls:regionConditionStageIndex(l)});
+ };
+ addSeg(f, t);
+ segmentsOfTown(t).forEach(k=>{ const pr = segPairs()[k]; if(pr) addSeg(t, pr[0]===t ? pr[1] : pr[0]); });
+ const bad = cand.filter(x=>x.us >= 2 || x.ls >= 2);
+ const pick = a=>a[Math.floor(Math.random()*a.length)];
+ if(bad.length){
+  const c = pick(bad);
+  PC._segRumorDay[c.k] = today;
+  const A = nm(c.a), B = nm(c.b);
+  if(c.us >= c.ls){
+   return c.us >= 3
+    ? pick([`あの道はやめておけ。${A}と${B}の間は、旅人が戻ってこないと聞く。`, `${A}と${B}の間は、いまや命がけだ。腕に覚えがあっても、一人では通らんことだ。`])
+    : pick([`いま通ってきたが、${A}と${B}の間は追いはぎが出る。昼でも気を抜かんことだ。`, `${A}と${B}の間は、魔物の姿をよく見かけた。野営は避けた方がいい。`]);
+  }
+  return c.ls >= 3
+   ? `${A}と${B}の間は、荷がほとんど通れなくなっているぞ。商人が行く先々で足止めされていた。`
+   : `${A}と${B}の間は荷車が滞りがちでな。商人が品物が届かんとこぼしていたよ。`;
+ }
+ const rk = getRegionKey(f);
+ const calm = cand.filter(x=>x.us === 0 && x.ls === 0);
+ if(rk && REGION_CONDITION_SCOPE.includes(rk) && getRegionConditionWorstStage(rk) >= 2 && calm.length){
+  const c = pick(calm);
+  PC._segRumorDay[c.k] = today;
+  return `物騒な話ばかりだが、${nm(c.a)}と${nm(c.b)}の間は、いまのところ静かなもんだ。`;
+ }
+ return null;
+}
+
+// 区間の噂：つながる街道の実効値が「悪化」以上ならその区間の噂、地方が荒れていて平穏な道があれば迂回のヒント
+// 同じ区間の噂は10日以内に繰り返さない
+function getSegmentRumor(townId){
+ const rk = getRegionKey(townId);
+ if(!rk || !REGION_CONDITION_SCOPE.includes(rk)) return null;
+ if(!PC._segRumorDay) PC._segRumorDay = {};
+ const today = GAME_TIME.totalDays;
+ const nm = id=>(TOWNS[id]||{name:id}).name;
+ const bad = [], calm = [];
+ segmentsOfTown(townId).forEach(k=>{
+  const pr = segPairs()[k]; if(!pr) return;
+  const other = pr[0]===townId ? pr[1] : pr[0];
+  const u = segEffective(townId, other, 'unrest'), l = segEffective(townId, other, 'logi');
+  if(u==null) return;
+  const us = regionConditionStageIndex(u), ls = regionConditionStageIndex(l);
+  const last = PC._segRumorDay[k];
+  if(last != null && today - last < 10) return;
+  if(us >= 2 || ls >= 2) bad.push({k, other, us, ls});
+  else if(us === 0 && ls === 0) calm.push({k, other});
+ });
+ const a = nm(townId);
+ if(bad.length){
+  const b = bad[Math.floor(Math.random()*bad.length)];
+  PC._segRumorDay[b.k] = today;
+  const o = nm(b.other);
+  if(b.us >= b.ls){
+   return b.us >= 3
+    ? `${a}と${o}の間の街道は、いまや命がけの道らしい。腕に覚えのない者は通らん方がいい。`
+    : `${a}と${o}の間の道は、このところ追いはぎや魔物が増えたと聞く。気をつけて行くことだ。`;
+  }
+  return b.ls >= 3
+   ? `${a}と${o}の間は荷がほとんど通らなくなっているらしい。商人たちが頭を抱えていたよ。`
+   : `${a}と${o}の間は荷の動きが滞りがちで、品物が届かないと商人がこぼしていた。`;
+ }
+ const regStage = getRegionConditionWorstStage(rk);
+ if(regStage >= 2 && calm.length){
+  const c = calm[Math.floor(Math.random()*calm.length)];
+  PC._segRumorDay[c.k] = today;
+  return `近ごろは物騒だが、${a}と${nm(c.other)}の間の道はまだ平穏らしい。急ぐなら、そちらを通るといい。`;
+ }
+ return null;
 }
 
 // 酒場の冒険者数（住民流出度を参照）。安定〜不穏=3人／悪化=2人／危機的=1人
@@ -39870,6 +41065,7 @@ function townGraveList(townId){
  return PC._townGraves[townId];
 }
 function showTownCemetery(townId, backFn){
+ fcBuryAllDead();   // 墓に入っていない故人（以前のセーブの故人）を葬ってから表示する
  const town = TOWNS[townId];
  const townName = town?.name || townId;
  const graves = townGraveList(townId);
@@ -39878,13 +41074,16 @@ function showTownCemetery(townId, backFn){
  let html = ` <span style="color:#f0ece0">${townName} 共同墓地</span><br><br>`
   + `<span style="color:#c0b098">身寄りのない者や旅の途中で倒れた者を葬る、町の共同墓地。墓碑銘のない素朴な石が並んでいる。</span><br><br>`;
  if(graves.length){
-  html += `<span style="color:#c0b098">この町の共同墓地に葬った仲間：</span><br><br>`;
-  graves.forEach(g=>{
-   html += `<div style="border-left:2px solid #554433;padding:6px 10px;margin-bottom:8px">`
+  const _row = g=>{
+   const fam = g.home ? [g.spouse?'連れ合い':'', g.childName?`子の${g.childName}`:''].filter(Boolean).join('と') : '';
+   return `<div style="border-left:2px solid #554433;padding:6px 10px;margin-bottom:8px">`
     +`<span style="color:#ccbbaa"> <b>${g.name}</b></span>`
-    +`<span style="color:#d0c8b8;font-size:calc(var(--font-sm) - 1px)">　${g.typeJa?'元'+g.typeJa+'・':''}${g.date||'日付不明'}没</span>`
+    +`<span style="color:#d0c8b8;font-size:calc(var(--font-sm) - 1px)">　${g.typeJa?'元'+g.typeJa+'・':''}${g.date||'日付不明'}没${g.home?'（家の墓'+(fam?'・'+fam+'が守る':'')+'）':(g.byTown?'（町の人が葬った）':'')}</span>`
     +`</div>`;
-  });
+  };
+  const _plain = graves.filter(g=>!g.home), _home = graves.filter(g=>g.home);
+  if(_plain.length){ html += `<span style="color:#c0b098">この町の共同墓地に葬った仲間：</span><br><br>` + _plain.map(_row).join(''); }
+  if(_home.length){ html += `<span style="color:#c0b098">この町の家の墓：</span><br><br>` + _home.map(_row).join(''); }
  } else {
   html += `<span style="color:#c0b098">この町の共同墓地には仲間を埋葬していない。</span>`;
  }
@@ -40485,6 +41684,16 @@ function plazaTalkChoices(townId, backFn){
  {label: porterHas() ? ' 荷運び人夫と話す' : ' 荷運び人夫を探す', fn:()=>porterMenu(townId, backFn)}];
 }
 function plazaTalk(townId, ph, backFn){
+ // 爵位の装身具を身につけていると、人々が少し態度を変える（授与された地方の町だけ）
+ if(nobleReactTier(townId) >= 0 && Math.random() < 0.3){
+  const kind = ['guard','merchant','folk'][Math.floor(Math.random()*3)];
+  const nl = nobleReactLine(kind, townId);
+  const nhtml = `<div style="font-size:calc(var(--font-sm) + 1px);color:#f0ece0;margin-bottom:8px"> 広場の人々</div>
+   <div style="font-size:var(--font-sm);color:#c8b8a0;line-height:1.8;margin-bottom:10px">広場を歩いていると、人々の視線があなたの装身具に集まった。</div>
+   <div style="font-size:var(--font-sm);color:#e0d8cc;line-height:1.8;padding:8px;background:#0a0804;border-radius:3px;border-left:2px solid var(--border)">${nl}</div>`;
+  _showPatronPanel(nhtml, ()=>{ updateHUD(); if(backFn) backFn(); });
+  return;
+ }
  const who = _plazaSpeaker(ph);
  let line = null;
  // 後日譚（広場用：消費しない／同じ町では二度聞かない）
@@ -49360,6 +50569,76 @@ function travelToFiefCoach(townId){
   else showFiefPlaza(townId);
  }, 'coach');
 }
+// 領地と領地（隣の領地）のあいだの旅：町間移動と同じ画面。出発地・到着地の名前と日数を直接渡す
+function _fiefLegTravel(fromName, toName, days, realTown, onArrive, coach){
+ if(days <= 0){ onArrive(); return; }
+ drawScene('travel');
+ showTravelImage(coach ? 'coach' : 'walk', realTown, realTown);
+ const storyEl = document.getElementById('story');
+ if(storyEl) storyEl.innerHTML = '';
+ const tpw = document.getElementById('travel-progress-wrap');
+ if(tpw){
+  tpw.style.display = '';
+  document.getElementById('travel-progress-bar').style.width = '0%';
+  document.getElementById('travel-progress-dot').style.left = '0%';
+  document.getElementById('travel-latest').textContent = '';
+  document.getElementById('travel-progress-label').innerHTML =
+   ` ${coach ? '乗合馬車' : '徒歩'}　<span style="color:#f0ece0">${fromName}</span> → <span style="color:#f0ece0">${toName}</span>　<span id="travel-day-count" style="color:#e0d8c8">0/${days}日</span>`;
+ }
+ renderChoices([]);
+ advanceDaysAnimated(days, onArrive);
+ if(travelState){ travelState.method = coach ? 'coach' : 'walk'; travelState.crossRegion = false; travelState.destLabel = toName; }
+ travelLog(`<span style="color:#b8a890">${coach ? '乗合馬車で' : '徒歩で'} <span style="color:#f0ece0">${fromName}</span> → <span style="color:#f0ece0">${toName}</span> へ出発。所要: ${days}日</span>`);
+}
+// 領地から、隣の領地へ向かう（鍵は隣の領地のもの）
+function travelToNeighborFief(key, method){
+ const c = getFiefCharterByAnchor(key);
+ if(!c || !c.viaFiefId) return;
+ if(!fiefStewardGateById(c.viaFiefId, ()=>travelToNeighborFief(key, method))) return;   // 家令のいないまま領地を空けるときは確かめる
+ const from = fiefDisplayName(getFiefCharter(c.viaFiefId));
+ const coach = method === 'coach' && c.neighborCoach;
+ if(coach){ const _fare = fiefLegCoachFare(c); if(totalCP(PC) < _fare*100){ alert('所持金が足りない！'); return; } payPrice(_fare, PC); updateHUD(); }
+ _fiefLegTravel(from, fiefDisplayName(c), coach ? fiefLegCoachDays(c) : (c.neighborDays || 0), c.anchorTownId, ()=>{
+  if(!c.cleared) enterFiefClearing(key);
+  else if(!c.improved) showFiefImprove(key);
+  else showFiefPlaza(key);
+ }, coach);
+}
+// 領地と隣の領地のあいだの馬車（街道の整備）：どちらの領地も領民300人以上で、投資すると通る
+function fiefLegCoachDays(n){ return Math.max(1, Math.ceil((n?.neighborDays||0) * (getRegionKey(n?.anchorTownId) === 'draklim_region' ? 0.6 : 0.4))); }
+function fiefLegCoachFare(n){ return Math.round((n?.neighborDays||0) * FIEF_COACH_FARE_PER_DAY); }
+function fiefLegCoachCost(n){ return (n?.neighborDays||0) * FIEF_COACH_INVEST_PER_DAY; }
+function fiefLegRoadReady(n){
+ if(!n || !n.viaFiefId || !n.improved || n.neighborCoach) return false;
+ const a = PC.properties?.[n.fiefId], b = PC.properties?.[n.viaFiefId];
+ return !!a && !!b && (a.population||0) >= FIEF_COACH_MIN_POP && (b.population||0) >= FIEF_COACH_MIN_POP && fiefCoachAllowed(n.anchorTownId);
+}
+function showFiefLegRoadInvest(nKey, backKey){
+ const n = getFiefCharterByAnchor(nKey);
+ if(!n || !n.viaFiefId) return;
+ const a = fiefDisplayName(n), b = fiefDisplayName(getFiefCharter(n.viaFiefId));
+ const cost = fiefLegCoachCost(n);
+ const enough = totalCP(PC) >= cost*100;
+ document.getElementById('story').innerHTML = ` <span style="color:#f0ece0">街道を整える</span><br><br>`
+  +`<span style="color:#c8b8a0">${b}と${a}のあいだの道に石を敷き、橋を架け、宿場を設ければ、乗合馬車が通るようになる。二つの領地を人と荷が行き来すれば、どちらも潤うだろう。</span><br><br>`
+  +`<span style="color:#e0d8c8">費用は${cost}GP。一度整えれば、馬車はずっと通い続ける。</span>`
+  +(enough ? '' : `<br><br><span class="red">所持金が足りない。</span>`);
+ renderChoices([
+  ...(enough ? [{label:` 投資する（${cost}GP）`, fn:()=>{
+   if(totalCP(PC) < cost*100){ showSaveToast('所持金が足りない'); return; }
+   payPrice(cost, PC);
+   n.neighborCoach = true;
+   const prop = PC.properties?.[n.fiefId]; if(prop) prop.coachRoad = true;   // 人の出入りが増える（町との街道と同じ効果）
+   updateHUD();
+   try{ addLifeEvent('', `${b}と${a}のあいだに街道を整え、乗合馬車を通した。`); }catch(e){}
+   showSaveToast(' 街道が整った。乗合馬車が通る');
+   try{ autoSave(); }catch(e){}
+   showFiefPlaza(backKey);
+  }}] : []),
+  {label:'← 広場に戻る', fn:()=>showFiefPlaza(backKey)},
+ ]);
+ scrollToTop();
+}
 // 領地への旅：通常の町間移動と同じ画面（進捗バー・旅の情景・道中イベント）を経由する
 function _fiefTravelAnimated(townId, onArrive, method){
  const charter = getFiefCharterByAnchor(townId);
@@ -49412,6 +50691,13 @@ function travelToFiefAny(townId){
 
 // 領地のメインメニュー（通常の町の中央広場に相当）
 function showFiefPlaza(townId){
+ const _c0 = getFiefCharterByAnchor(townId);
+ const _p0 = _c0 ? PC.properties?.[_c0.fiefId] : null;
+ const _gap = _p0 ? _applyFiefStewardGap(_p0) : null;   // 家令なしで領地を空けていた分の信頼度の低下
+ _showFiefPlazaCore(townId);
+ if(_gap){ const _st = document.getElementById('story'); if(_st) _st.insertAdjacentHTML('beforeend', _gap); }
+}
+function _showFiefPlazaCore(townId){
  closePatronPanel(); // 酒場の会話窓を開いたまま広場へ戻っても、持ち越さない
  _migrateFiefDataIfNeeded();
  const charter = getFiefCharterByAnchor(townId);
@@ -49432,15 +50718,31 @@ function showFiefPlaza(townId){
  }
  story.innerHTML = ` <span style="color:#f0ece0">${plazaLabel}</span><br><br>`
   +`<span style="color:#c8b8a0">かつての砦跡は、今では小さいながらも自分の領地となっている。広場には静けさが漂う。</span><br>`
-  +(prop?.population != null ? `<span style="color:#c8b8a0;font-size:calc(var(--font-sm) - 1px)">領民：${prop.population}人（${Math.floor(prop.population/5)}家族）</span>` : '')
+  +(prop?.population != null ? `<span style="color:#c8b8a0;font-size:calc(var(--font-sm) - 1px)">領民：${prop.population}人（${Math.floor(prop.population/5)}家族）</span>` + fiefWildPlazaHtml(prop) + fiefStewardPlazaHtml(prop) : '')
   +(_fiefDone ? '<br><br>' + _fiefDone : '');
  const built = (prop?.facilities||[]).map(id=>FIEF_FACILITIES.find(f=>f.id===id)).filter(Boolean);
  renderChoices([
   {label:' 拠点を確認する', fn:()=>goPropertyNode(fiefId)},
+  ...(fiefId ? [{label:' 周辺の荒野へ出る', fn:()=>fiefWildEnter(townId)}] : []),
   ...(built.length ? [{label:' 施設を見る', fn:()=>showFiefFacilityList(townId, fiefId)}] : []),
-  ...((charter && !charter.coachRoad && (prop?.population||0) >= FIEF_COACH_MIN_POP && fiefCoachAllowed(townId)) ? [{label:' 街道を整える（馬車を通す）', fn:()=>showFiefRoadInvest(townId)}] : []),
-  ...((charter && charter.coachRoad) ? [{label:`← 町へ戻る（乗合馬車・${fiefCoachDays(charter, townId)}日・${fiefCoachFare(charter)}GP）`, fn:()=>travelBackFromFief(townId, 'coach')}] : []),
-  {label:(charter && charter.coachRoad) ? '← 町へ戻る（徒歩）' : '← 町へ戻る', fn:()=>travelBackFromFief(townId)},
+  ...((charter && !charter.viaFiefId && !charter.coachRoad && (prop?.population||0) >= FIEF_COACH_MIN_POP && fiefCoachAllowed(townId)) ? [{label:' 街道を整える（馬車を通す）', fn:()=>showFiefRoadInvest(townId)}] : []),
+  // 隣の領地へ（この領地を通って行き来する）
+  // 領地を起点とする集落・廃墟
+  ...REGION_CONDITION_SCOPE.flatMap(k=>{ const r = ensureSettlements()[k]; const out = [];
+   if(r.active && r.active.parentFiefId === fiefId && settleFiefOf(r.active)) out.push({label:` ${r.active.name}へ 徒歩（${r.active.routeDays}日）`, fn:()=>travelToSettlementFromFief(k, r.active.name, fiefId), go:'__travel__'});
+   r.ruins.filter(x=>x.parentFiefId === fiefId && settleFiefOf(x)).forEach(ru=>out.push({label:` ${ru.name}の廃墟へ 徒歩（${ru.routeDays}日）`, fn:()=>travelToSettlementFromFief(k, ru.name, fiefId), go:'__travel__'}));
+   return out; }),
+  ...fiefNeighbors(fiefId).flatMap(n=>[
+   {label:` ${fiefDisplayName(n)}へ ${!n.cleared ? '（討伐）' : !n.improved ? '（整備）' : ''}徒歩（${n.neighborDays}日）`, fn:()=>travelToNeighborFief(fiefKeyOf(n))},
+   ...(n.neighborCoach ? [{label:` ${fiefDisplayName(n)}へ 乗合馬車（${fiefLegCoachDays(n)}日・${fiefLegCoachFare(n)}GP）`, fn:()=>travelToNeighborFief(fiefKeyOf(n), 'coach')}] : []),
+   ...(fiefLegRoadReady(n) ? [{label:` 街道を整える（${fiefDisplayName(n)}との間に馬車を通す）`, fn:()=>showFiefLegRoadInvest(fiefKeyOf(n), townId)}] : []),
+  ]),
+  ...((charter?.viaFiefId && charter.neighborCoach) ? [{label:`← ${fiefDisplayName(getFiefCharter(charter.viaFiefId))}へ戻る（乗合馬車・${fiefLegCoachDays(charter)}日・${fiefLegCoachFare(charter)}GP）`, fn:()=>travelBackFromFief(townId, 'coach')}] : []),
+  ...((charter?.viaFiefId && fiefLegRoadReady(charter)) ? [{label:` 街道を整える（${fiefDisplayName(getFiefCharter(charter.viaFiefId))}との間に馬車を通す）`, fn:()=>showFiefLegRoadInvest(townId, townId)}] : []),
+  ...((charter && !charter.viaFiefId && charter.coachRoad) ? [{label:`← 町へ戻る（乗合馬車・${fiefCoachDays(charter, townId)}日・${fiefCoachFare(charter)}GP）`, fn:()=>travelBackFromFief(townId, 'coach')}] : []),
+  charter?.viaFiefId
+   ? {label:`← ${fiefDisplayName(getFiefCharter(charter.viaFiefId))}へ戻る（徒歩・${charter.neighborDays}日）`, fn:()=>travelBackFromFief(townId)}
+   : {label:(charter && charter.coachRoad) ? '← 町へ戻る（徒歩）' : '← 町へ戻る', fn:()=>travelBackFromFief(townId)},
   {label:' 領民と話す', fn:()=>showFiefTalk(townId)},   // 町へ戻るの下：下位画面から「戻る」を連打しても、町への移動を始めてしまわないように置く
  ]);
  scrollToTop();
@@ -49679,7 +50981,7 @@ function showSmithy(fiefId){
  if(!job && smithyOrderTable(tier).length) ch.push({label:' 武器を打ってもらう（注文）', fn:()=>smithyOrderMenu(fiefId)});
  if(tier >= 2 && !job) ch.push({label:' 武器を鍛えてもらう', fn:()=>smithyForgeList(fiefId)});
  ch.push({label:' 鍛冶師を雇う・替える', fn:()=>smithyHireMenu(fiefId)});
- ch.push({label:'← 施設一覧に戻る', fn:()=>{ const charter = getFiefCharter(fiefId); showFiefFacilityList(charter?.anchorTownId, fiefId); }});
+ ch.push({label:'← 施設一覧に戻る', fn:()=>{ const charter = getFiefCharter(fiefId); showFiefFacilityList(fiefKeyOf(charter), fiefId); }});
  renderChoices(ch);
  scrollToTop();
 }
@@ -49906,7 +51208,7 @@ function showFiefFacilityVisit(fiefId, facilityId){
   ...(facilityId === 'market' ? [{label:' 雑貨屋を見る', fn:()=>fiefOpenShop(fiefId)}] : []),
   {label:'← 施設一覧に戻る', fn:()=>{
    const charter = getFiefCharter(fiefId);
-   showFiefFacilityList(charter?.anchorTownId, fiefId);
+   showFiefFacilityList(fiefKeyOf(charter), fiefId);
   }},
  ]);
  scrollToTop();
@@ -49914,7 +51216,21 @@ function showFiefFacilityVisit(fiefId, facilityId){
 
 // 領地から基点の町への帰路。行きと同じ日数をかけて旅する（切り離された遠隔地という位置づけを保つ）
 function travelBackFromFief(anchorTownId, method){
+ if(!fiefStewardGateOk(anchorTownId)) return fiefStewardWarn(anchorTownId, ()=>travelBackFromFief(anchorTownId, method));
  closePatronPanel();
+ {
+  // 隣の領地からは、必ず元の領地へ戻る（町へは、その領地から）
+  const _nc = anchorTownId ? getFiefCharterByAnchor(anchorTownId) : null;
+  if(_nc && _nc.viaFiefId){
+   const _pc = getFiefCharter(_nc.viaFiefId);
+   if(_pc){
+    const _coach = method === 'coach' && _nc.neighborCoach;
+    if(_coach){ const _fare = fiefLegCoachFare(_nc); if(totalCP(PC) < _fare*100){ alert('所持金が足りない！'); return; } payPrice(_fare, PC); updateHUD(); }
+    _fiefLegTravel(fiefDisplayName(_nc), fiefDisplayName(_pc), _coach ? fiefLegCoachDays(_nc) : (_nc.neighborDays || 0), _nc.anchorTownId, ()=>showFiefPlaza(fiefKeyOf(_pc)), _coach);
+    return;
+   }
+  }
+ }
  const townId = anchorTownId || getFiefCharter(PC._fiefCharters?.[0]?.fiefId)?.anchorTownId;
  if(!townId){ go('TOWN_KHAZAN'); return; }
  const charter = getFiefCharterByAnchor(townId);
@@ -49980,7 +51296,7 @@ function enterFiefClearing(townId){
    initTorch();
    ydGoNode(dung.floors[1].entryNodeId, 1);
   }},
-  { label:'← 町に戻る', fn:()=>travelBackFromFief(townId) },
+  { label: charter.viaFiefId ? `← ${fiefDisplayName(getFiefCharter(charter.viaFiefId))}に戻る` : '← 町に戻る', fn:()=>travelBackFromFief(townId) },
  ]);
  scrollToTop();
 }
@@ -50009,13 +51325,16 @@ function showFiefImprove(townId){
    PC.properties[charter.fiefId] = { boughtAt:price, day:GAME_TIME.totalDays, tier:0, storage:{ gold:0, sp:0, cp:0, weapons:[], armors:[], jewels:[], torches:0 },
     population: startPop, lastPopQuarterKey: _fiefQuarterKey(GAME_TIME.totalDays), lastTaxMonthKey: _fiefMonthKey(GAME_TIME.totalDays), facilities: [], ledger: [], fiefName };
    charter.improved = true;
+   fiefWildEnsure(charter.fiefId);   // 領地の周辺マップは、領地ができた時に一度だけ作る
    delete charter._clearingDungeon;
    updateHUD();
    addLifeEvent('', `領地の砦跡を整備し、「${fiefName}」と名付けて自身の拠点とした（領民${startFamilies}家族・${startPop}人が住み着いた）。`);
    showSaveToast(`「${fiefName}」を整備した！領民${startFamilies}家族（${startPop}人）が住み着いた`);
+   const _nobTitle = _updateNobilityTitle();   // 領主となった時点で爵位を得る
    showFiefPlaza(townId);
+   if(_nobTitle){ const _st = document.getElementById('story'); if(_st) _st.insertAdjacentHTML('beforeend', _nobTitle); }
   }},
-  {label:'← 町に戻る', fn:()=>travelBackFromFief(townId)},
+  {label: getFiefCharterByAnchor(townId)?.viaFiefId ? `← ${fiefDisplayName(getFiefCharter(getFiefCharterByAnchor(townId).viaFiefId))}に戻る` : '← 町に戻る', fn:()=>travelBackFromFief(townId)},
  ]);
 }
 
@@ -50793,14 +52112,14 @@ function checkAllDeliveries(townId, _dest){
    if(q.toTownId === townId){
     q.status = 'completed';
     completed.push(q);
-    recordRegionQuest(q.fromTownId, 'escort');
+    recordRegionQuest(q.fromTownId, 'escort', q.toTownId);
    }
   } else {
    // 宅配（密売配達含む）：目的地の町に着いた
    if(q.toTownId === townId){
     q.status = 'completed';
     completed.push(q);
-    recordRegionQuest(q.fromTownId, q.type==='contraband' ? 'contraband' : (q.crossRegion ? 'delivery_cross' : 'delivery_local'));
+    recordRegionQuest(q.fromTownId, q.type==='contraband' ? 'contraband' : (q.crossRegion ? 'delivery_cross' : 'delivery_local'), q.toTownId);
    }
   }
  });
@@ -51135,7 +52454,15 @@ function renderQuestBoard(townId, board){
  if(!PC._huntCooldown) PC._huntCooldown = {};
  const _rd = getCurrentDate();
  const _rdKey = _rd.year * 12 + _rd.month;
- const _huntOnCooldown = (PC._huntCooldown[townId]||0) >= _rdKey && !/^(SETTLE_|FIEF_TAVERN)/.test(currentNodeId||'');   // 集落・領地の掲示板には洞穴討伐の通常枠がない
+ // 町：親町の討伐の封じ期間。集落（村・衰退前期）：集落ごとの封じ期間で、町と同じ「討伐依頼はありません」を出す。領地の掲示板には洞穴討伐がない
+ let _huntOnCooldown = false;
+ if(/^SETTLE_/.test(currentNodeId||'')){
+  const _sa = (typeof settleCurActive === 'function') ? settleCurActive() : null;
+  const _st = _sa ? settleStageOf(_sa) : 0;
+  _huntOnCooldown = !!_sa && _st >= 1 && _st <= 2 && (PC._huntCooldown['settle:' + _sa.name]||0) >= _rdKey;
+ } else if(!/^FIEF_TAVERN/.test(currentNodeId||'')){
+  _huntOnCooldown = (PC._huntCooldown[townId]||0) >= _rdKey;
+ }
 
  // ◆ 配送系 ──────────────────────
  const _hasDelivery = localQuests.length || escortQuests.length || crossQuests.length || contrabandQuests.length || companionDeliveryQuests.length || settleFetchQuests.length;
@@ -52124,7 +53451,7 @@ function makeTravelChoices(fromId){
  }
  });
  // 領地：免状の基点となった町ごとに、それぞれ旅の選択肢として表示する（複数の領地があればその数だけ並ぶ）
- (PC._fiefCharters||[]).filter(c=>c.anchorTownId === fromId).forEach(charter=>{
+ (PC._fiefCharters||[]).filter(c=>!c.viaFiefId && c.anchorTownId === fromId).forEach(charter=>{
   const days = charter.anchorDays || 0;
   const stageLabel = !charter.cleared ? '（討伐）' : !charter.improved ? '（整備）' : '';
   const fiefLabel = PC.properties?.[charter.fiefId]?.fiefName || '領地';
@@ -52453,7 +53780,13 @@ let travelState = null; // { totalDays, daysDone, destId, onDone, events }
 function rollTravelEncounter(){
  // 地方状態システム：出発地（PC.town）の治安悪化度に応じた倍率（最大2.0倍）
  // 荒野の移動中は、いるマスの地形に応じた地方の倍率を使う
- let mult = regionConditionEncounterMult((travelState && travelState._wildRegion) || getRegionKey(PC.town));
+ let mult = null;
+ // 区間オフセット層：町から町への陸路は、その街道の実効値を使う（荒野・領地周辺・海路は地方値のまま）
+ if(travelState && !travelState._wildRegion && travelState.method !== 'ship'){
+  const _f = travelState._segFrom || travelState.fromId, _t = travelState._segTo || travelState.toId;
+  if(_f && _t) mult = regionConditionEncounterMultSeg(_f, _t);
+ }
+ if(mult == null) mult = regionConditionEncounterMult((travelState && travelState._wildRegion) || getRegionKey(PC.town));
  // 旅芸人の護衛契約中は、一座が目立つぶん襲われやすい
  if(travelState && travelState._troupeLeg) mult *= TROUPE_ENC_MULT;
  return Math.random() < 0.08 * mult;
@@ -55003,7 +56336,7 @@ function travelTick(){
  rumor.onclick=()=>{
   ts._pendingNPC=null;
   choices.innerHTML='';
-  const line = pickTravelRumor();
+  const line = (Math.random() < 0.3 && getTravelSegmentRumor()) || pickTravelRumor();   // 区間オフセット層：街道の噂を30%で試す
   travelLog(`<span style="color:#e8e4d8"> ${npc.name}としばらく立ち話をした。</span><br><span style="color:#c8b8a0">${line}</span>`);
   renderChoices([{label:'▶ 旅を続ける', fn:()=>{
    renderChoices([]);
@@ -59695,7 +61028,7 @@ function updateHUD(){
  document.getElementById('d-gp').innerHTML=formatMoney();
  document.getElementById('d-lv').textContent=PC.level;
  document.getElementById('d-ap').textContent=PC.ap;
- document.getElementById('hdr-char').textContent=(PC._nobilityTitle?PC._nobilityTitle+' ':'')+(PC.epithet?PC.epithet+' ':'')+PC.name+' '+(PC.type==='warrior'?'[W]':PC.type==='wizard'?'[M]':PC.type==='rogue'?'[R]':'');
+ document.getElementById('hdr-char').textContent=(nobleDisplayTitle()?nobleDisplayTitle()+' ':'')+(PC.epithet?PC.epithet+' ':'')+PC.name+' '+(PC.type==='warrior'?'[W]':PC.type==='wizard'?'[M]':PC.type==='rogue'?'[R]':'');
 
  // 食料ポイント
  const food = PC._food || 0;
@@ -59755,7 +61088,7 @@ function updateMiniHUD(){
  const nameEl = document.getElementById('mh-name');
  if(nameEl){
  const typeIcon = PC.type === 'warrior' ? '' : '';
- nameEl.textContent = `${PC._nobilityTitle?PC._nobilityTitle+' ':''}${PC.epithet?PC.epithet+' ':''}${PC.name} ${typeIcon} Lv${PC.level}`;
+ nameEl.textContent = `${nobleDisplayTitle()?nobleDisplayTitle()+' ':''}${PC.epithet?PC.epithet+' ':''}${PC.name} ${typeIcon} Lv${PC.level}`;
  }
  // 日付・年齢
  const dateEl = document.getElementById('mh-date');
@@ -60229,7 +61562,7 @@ function renderStatusPanel(){
  const townName = TOWNS[PC.town]?.name || PC.town;
 
  // ── ステータスタブ ──
- document.getElementById('sp-name').textContent = (PC._nobilityTitle?PC._nobilityTitle+' ':'')+PC.name;
+ document.getElementById('sp-name').textContent = (nobleDisplayTitle()?nobleDisplayTitle()+' ':'')+PC.name;
  document.getElementById('sp-epithet').textContent = '';
  document.getElementById('sp-subtitle').textContent =
  `${PC.race.toUpperCase()} ${PC.type==='warrior'?' WARRIOR':PC.type==='rogue'?' ROGUE':' WIZARD'} Lv${PC.level}`;
@@ -60353,6 +61686,25 @@ function renderStatusPanel(){
  <button onclick="removeRing()" style="font-size:calc(var(--font-sm) - 3px);padding:4px 8px;background:#1a0e06;border:1px solid #550022;color:#e0d8c8;font-family:system-ui,sans-serif;cursor:pointer;border-radius:2px">外す</button>
  </div>`;
  }
+ nobleItemsCarried().forEach(it=>{
+ if(!nobleKindOf(it)){
+ wornHtml += `<div class="noble-pick-${it.title}" style="background:var(--panel);border:1px solid #8a6a2a;border-radius:3px;padding:8px;margin-bottom:6px">
+ <span style="font-size:var(--font-sm);color:#f0ece0"> 【${it.title}】の装身具</span>
+ <span style="font-size:calc(var(--font-sm) - 2px);color:#e0d8c8;margin-left:6px">種類を選んでください</span><br>${nobleKindPickHtml(it.title)}
+ </div>`;
+ return;
+ }
+ const w = nobleItemWorn(it);
+ wornHtml += `<div style="background:var(--panel);border:1px solid ${w?'#8a6a2a':'#484848'};border-radius:3px;padding:8px;margin-bottom:6px;display:flex;justify-content:space-between;align-items:center">
+ <div>
+ <span style="font-size:var(--font-sm);color:#f0ece0"> ${nobleItemName(it)}</span>
+ <span style="font-size:calc(var(--font-sm) - 2px);color:${w?'#e0d8c8':'#a89878'};margin-left:6px">${w ? '装備中　魅力 +'+NOBILITY_ITEM_CHR : '未装備　（身につけると魅力 +'+NOBILITY_ITEM_CHR+'）'}</span>
+ </div>
+ <button onclick="${w ? 'removeNobleItem' : 'wearNobleItem'}('${it.title}')" style="font-size:calc(var(--font-sm) - 3px);padding:4px 8px;background:#1a0e06;border:1px solid #550022;color:#e0d8c8;font-family:system-ui,sans-serif;cursor:pointer;border-radius:2px">${w ? '外す' : '身につける'}</button>
+ </div>`;
+ });
+ const _stored = nobleItemsOwned().filter(it=>nobleLocOf(it));
+ if(_stored.length) wornHtml += `<div style="font-size:calc(var(--font-sm) - 2px);color:#a89878;margin-bottom:6px">家に置いてある：${_stored.map(it=>`${nobleItemName(it)}（${propName(nobleLocOf(it))}）`).join('、')}</div>`;
  if(wornHtml){
  wornEl.innerHTML = `<div style="font-size:calc(var(--font-sm) - 1px);color:#c8b8a0;margin-bottom:6px">── 装備中アイテム ──</div>${wornHtml}`;
  } else {
@@ -62305,6 +63657,7 @@ function startAsNPC(npcIdx){
  const lastTown = PC.town || ws.lastTown || 'khazan';
  // 爵位は血縁の子にのみ引き継がせるため、クリアされる前に確保しておく
  const inheritedNobilityTitle = PC._nobilityTitle || null;
+ const inheritedNobleKinds = PC._nobleKinds ? JSON.parse(JSON.stringify(PC._nobleKinds)) : null;   // 装身具の種類の選択も受け継ぐ
 
  // GAME_TIMEを引き継ぐ
  GAME_TIME.totalDays = ws.totalDays;
@@ -62367,6 +63720,7 @@ function startAsNPC(npcIdx){
   // 爵位は血縁の子にのみ引き継がれる（ゲーム内世代交代でも家督として継承される扱い）
   if(inheritedNobilityTitle){
    PC._nobilityTitle = inheritedNobilityTitle;
+   if(inheritedNobleKinds) PC._nobleKinds = inheritedNobleKinds;
    addLifeEvent('', `親より「${inheritedNobilityTitle}」の爵位を継いだ。`);
   }
  } else if(!npc.background){
@@ -62713,6 +64067,7 @@ function go(nodeId){
  renderChoices([{label:'← 街に戻る', go:ret}]);
  return;
  }
+ if(nodeId==='WILDERNESS' || nodeId==='WILD_HERMIT'){ if(PC._wild && PC._wild.fief) fiefWildRegister(PC._wild.fief); }
  if((nodeId==='WILDERNESS' || nodeId==='WILD_HERMIT') && !NODES[nodeId]) wildInstallNode();
  const node=NODES[nodeId];
  if(!node){console.warn('Node not found:',nodeId);return;}
@@ -68331,6 +69686,20 @@ function castSpell(spell,ctx){
 // 新しいバージョンを出す際は配列の先頭に追加していく（新しい順）
 // 各エントリは items（フラットな箇条書き）か sections（見出し付きグループ）のどちらかを持つ
 const CHANGELOG = [
+ { version:'ver.2026121101', sections:[
+  { heading:'新規実装項目', items:[
+   '領地の周りに荒野の地図を追加した。周辺を踏査して山賊のキャンプや魔物の巣を制圧すると、領民の信頼度と税収に影響する。時間がたつと再び現れることがある。',
+   '領地の留守番に「家令」を置けるようにした。領主が領地を空けるときは家令が必要で、いないと領民の信頼度が下がる。',
+   '2つ目以降の領地を、すでに整備した領地の隣に置けるようにした。',
+   '爵位の装身具を身につけていると、爵位を授かった地方で人々の反応が少し変わる。',
+   '道ごとの治安や物流の違いが、道中の襲われやすさと、酒場や旅人の噂に出るようにした。',
+  ]},
+  { heading:'調整', items:[
+   '砦の整備を終えた時点で爵位を授かる。爵位は整備を終えた領地の数で決まる。',
+   '村の酒場に出る討伐依頼を、町と同じ出方にした。',
+   '松明などの少額の買い物では、仲間の信頼度が下がらないようにした。',
+  ]},
+ ]},
  { version:'ver.2026120501', sections:[
   { heading:'新規実装項目', items:[
    '荒野で食料を採集・狩猟できるようにした。移動しながら採集するほか、その場で1日使って狩猟もできる。砂漠・雪原・冬は量が減る。',
@@ -86001,7 +87370,7 @@ Object.assign(NODES, {
    const a = settleCurActive();
    if(!a) return [{label:'← 戻る', fn:()=>settleReturnToParent()}];
    const st = settleStageOf(a);
-   const pn = (TOWNS[a.parentId]||{name:''}).name;
+   const pn = settleParentLabel(PC._curSettle, a.parentId);
    const ch = [];
    const shopName = ['開拓地の物資置き場','村の店','さびれた店','最後に残った店'][st];
    const shopStage = [3, 1, 2, 3][st];
@@ -86013,7 +87382,7 @@ Object.assign(NODES, {
          : st === 3 ? {label:' 空き家を借りて休む（1GP・1日休む）', fn:()=>{ innRest(100); }, go:'SETTLE_PLAZA'}
          : {label:' 宿屋（2GP・1日休む）', fn:()=>{ innRest(200); }, go:'SETTLE_PLAZA'});
    if(a.monument) ch.push({label:' 広場の石碑を読む', go:'SETTLE_STONE'});
-   if(settleCoachRunning(PC._curSettle && PC._curSettle.regionKey, a)) ch.push({label:`← ${pn}へ戻る（乗合馬車${settleCoachDays(PC._curSettle.regionKey, a)}日・${settleCoachFare(a)}GP）`, fn:()=>settleReturnToParent('coach'), go:'__travel__'});
+   if(!(PC._curSettle && PC._curSettle.fromFief && getFiefCharter(PC._curSettle.fromFief)) && settleCoachRunning(PC._curSettle && PC._curSettle.regionKey, a)) ch.push({label:`← ${pn}へ戻る（乗合馬車${settleCoachDays(PC._curSettle.regionKey, a)}日・${settleCoachFare(a)}GP）`, fn:()=>settleReturnToParent('coach'), go:'__travel__'});
    ch.push({label:`← ${pn}へ戻る（徒歩${a.routeDays}日）`, fn:()=>settleReturnToParent(), go:'__travel__'});
    ch.push({label:' 住民と話す', go:'SETTLE_TALK'});   // 町へ戻るの下：下位画面から「戻る」を連打しても、町への移動を始めてしまわないように置く
    return ch;
@@ -86035,7 +87404,7 @@ Object.assign(NODES, {
   choices:()=>{
    const ru = settleBindRuin();
    const cs = PC._curSettle || {};
-   const pn = (TOWNS[cs.parentId]||{name:''}).name;
+   const pn = settleParentLabel(cs, cs.parentId);
    const ch = [];
    if(ru) ch.push({label:'→ 村の跡へ入る', go:'SRUIN_PLAZA'});
    ch.push({label:`← ${pn}へ戻る（徒歩${ru?ru.routeDays:0}日）`, fn:()=>settleReturnToParent(), go:'__travel__'});
@@ -86207,7 +87576,7 @@ Object.assign(NODES, {
    const a = settleCurActive();
    if(!a) return [{label:'← 戻る', fn:()=>settleReturnToParent()}];
    const pid = a.parentId;
-   const ch = [{label:' 客に話しかける', fn:()=>talkToPatron(pid)}];
+   const ch = [{label:' 客に話しかける', fn:()=>talkToPatron(pid, 'settle:' + a.name)}];
    if((PC._formerCompanions||[]).some(fcSearchable)) ch.push({label:' 消息を尋ねる（かつての仲間の行方）', fn:()=>fcAskTavernMenu(pid, currentNodeId)});
    if(fcTavernMsgAvailable()) ch.push({label:' 主人から伝言を聞く', fn:()=>fcTavernMsgMenu(pid, currentNodeId)});
    ch.push({label:' 仲間を探す', go:'SETTLE_RECRUIT'});
@@ -86278,7 +87647,7 @@ function fiefTavernCtx(){
  const charter = getFiefCharter(fiefId);
  if(!charter) return null;
  const prop = PC.properties && PC.properties[fiefId];
- return { fiefId, charter, anchor:charter.anchorTownId, name:(prop && prop.fiefName) || '領地', pop:(prop && prop.population) || 0 };
+ return { fiefId, charter, anchor:charter.anchorTownId, key:fiefKeyOf(charter), name:(prop && prop.fiefName) || '領地', pop:(prop && prop.population) || 0 };
 }
 function fiefGetBoard(ctx){
  PC._fiefBoards = PC._fiefBoards || {};
@@ -86322,11 +87691,11 @@ Object.assign(NODES, {
   choices:()=>{
    const c = fiefTavernCtx();
    if(!c) return [{label:'← 戻る', go:'TOWN_'+(PC.town||'khazan').toUpperCase()}];
-   const ch = [{label:' 客に話しかける', fn:()=>talkToPatron(c.anchor)}];
+   const ch = [{label:' 客に話しかける', fn:()=>talkToPatron(c.anchor, 'fief:' + c.fiefId)}];
    if((PC._formerCompanions||[]).some(fcSearchable)) ch.push({label:' 消息を尋ねる（かつての仲間の行方）', fn:()=>fcAskTavernMenu(c.anchor, currentNodeId)});
    if(fcTavernMsgAvailable()) ch.push({label:' 主人から伝言を聞く', fn:()=>fcTavernMsgMenu(c.anchor, currentNodeId)});
    ch.push({label:' 仲間を探す', go:'FIEF_RECRUIT'});
-   ch.push({label:'← 広場に戻る', fn:()=>showFiefPlaza(c.anchor)});
+   ch.push({label:'← 広場に戻る', fn:()=>showFiefPlaza(c.key)});
    return ch;
   },
  },
