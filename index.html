@@ -52328,7 +52328,7 @@ function ydMoveChoices(node, floor){
   } else if(exitDung?.isHideoutDungeon){
    // アジトからの帰還は「撤退する」ボタン（下部で共通処理として全ノードに追加される）に一本化するため、ここでは何も出さない
   } else {
-   ch.push({label:' ダンジョンを出る', fn:()=>go(exitDung?.exitTownNode || 'TOWN_YELDUN')});
+   ch.push({label:' ダンジョンを出る', fn:()=>{ PC._yeldunDungeon = null; hideDungeonImage(); go(exitDung?.exitTownNode || 'TOWN_YELDUN'); }});
   }
  }
  // stair_landingの場合は元の階段へ戻れる
